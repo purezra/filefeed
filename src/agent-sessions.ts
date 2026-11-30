@@ -1,4 +1,11 @@
 import { Service, type AgentSession, type AgentPart, type AgentDateRange } from "./mygo";
+import { agentIcons } from "./agent-icons";
+import cindyIcon from "./cindy.png";
+import ompIcon from "./omp.png";
+import openaiIcon from "./icons/openai.svg?raw";
+import hermesIcon from "./icons/hermes.svg?raw";
+import zaiIcon from "./icons/zai.svg?raw";
+import mausIcon from "./icons/maus.svg?raw";
 
 const names: Record<string, string> = {
   codex: "Codex", claude: "Claude Code", "claude-desktop": "Claude Desktop", cindy: "Cindy",
@@ -10,6 +17,56 @@ const names: Record<string, string> = {
   alma: "Alma", liveagent: "LiveAgent", "minimax-code": "MiniMax Code", raft: "Raft",
 };
 const agentName = (id: string) => names[id] || id;
+
+// A brand SVG when one exists, otherwise the agent's initial in a soft tile.
+// Mono brand SVGs paint with currentColor, so the tile must stay neutral.
+let logoSerial = 0;
+
+// Each copy needs its own mask and filter ids. Shared ids make later Antigravity
+// marks pick up the first mask and paint as a clipped color blob.
+function uniqueSvg(svg: string) {
+  const stamp = `i${++logoSerial}`;
+  return svg
+    .replace(/\bid="([^"]+)"/g, (_, id) => `id="${id}-${stamp}"`)
+    .replace(/url\(#([^)]+)\)/g, (_, id) => `url(#${id}-${stamp})`)
+    .replace(/href="#([^"]+)"/g, (_, id) => `href="#${id}-${stamp}"`);
+}
+
+const photoIcons: Record<string, string> = { cindy: cindyIcon, omp: ompIcon };
+const svgIcons: Record<string, string> = {
+  codex: openaiIcon, hermes: hermesIcon, zcode: zaiIcon, openmausbot: mausIcon,
+};
+
+function paintAgentLogo(span: HTMLElement, id: string) {
+  span.className = "agent-logo";
+  span.replaceChildren();
+  const photo = photoIcons[id];
+  if (photo) {
+    const img = document.createElement("img");
+    img.src = photo;
+    img.alt = "";
+    span.append(img);
+    span.classList.add("brand", "photo");
+    span.title = agentName(id);
+    return;
+  }
+  const svg = svgIcons[id] || agentIcons[id];
+  if (svg) {
+    span.innerHTML = uniqueSvg(svg);
+    span.classList.add("brand");
+  } else {
+    span.textContent = id === "all" ? "全" : agentName(id).trim().charAt(0).toUpperCase() || "?";
+    span.classList.add("monogram");
+  }
+  span.title = agentName(id);
+}
+
+function agentLogo(id: string) {
+  const span = node("span", "", "agent-logo");
+  span.setAttribute("aria-hidden", "true");
+  paintAgentLogo(span, id);
+  return span;
+}
 const number = new Intl.NumberFormat("zh-CN");
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const dateTime = (value: string) => value && timeFormat.format(new Date(value));
@@ -101,7 +158,31 @@ function parseUserText(raw: string) {
   return { sender, quote, text };
 }
 
-function readingPart(part: AgentPart) {
+function stripSystemBlocks(text: string) {
+  return text
+    .replace(/<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>/gi, "")
+    .replace(/<t3_context\b[^>]*>[\s\S]*?<\/t3_context>/gi, "")
+    .replace(/<runtime_info>[\s\S]*?<\/runtime_info>/gi, "")
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+    .replace(/\n*\[Attached [\s\S]*$/i, "")
+    .replace(/(?:^|\s)@\[[^\]]*\](?:\([^)]*\))?/g, "")
+    .replace(/<\/?user_request>/gi, "")
+    .trim();
+}
+
+// askedText keeps the words inside user_request and drops the T3 instructions,
+// context block, attachment note and runtime line around them.
+function askedText(raw: string) {
+  const source = raw.replace(/\r\n/g, "\n");
+  const wrapped = source.match(/<user_request>([\s\S]*?)<\/user_request>/i);
+  const text = stripSystemBlocks(wrapped?.[1] ?? source);
+  return text || parseUserText(raw).text;
+}
+
+const detailLevelNames = ["完整", "过程", "问答", "纯净"];
+
+function readingPart(part: AgentPart, pure: boolean) {
+  if (pure && part.kind === "image") return;
   if ((part.role !== "user" && part.role !== "assistant") || (part.kind !== "text" && part.kind !== "image")) return;
   const row = node("div", "", `chat-row ${part.role === "user" ? "from-user" : "from-agent"}`);
   const bubble = node("div", "", "chat-bubble");
@@ -109,12 +190,15 @@ function readingPart(part: AgentPart) {
     bubble.append(node("span", "[图片]", "chat-attachment"));
   } else if (part.role === "user") {
     const parsed = parseUserText(part.text);
-    if (!parsed.text) return;
-    if (parsed.sender) bubble.append(node("span", parsed.sender, "chat-sender"));
-    if (parsed.quote) bubble.append(node("blockquote", parsed.quote, "chat-quote"));
-    bubble.append(node("p", parsed.text));
-  } else if (part.text.trim()) {
-    bubble.append(node("p", part.text));
+    const text = pure ? askedText(part.text) : parsed.text;
+    if (!text) return;
+    if (!pure && parsed.sender) bubble.append(node("span", parsed.sender, "chat-sender"));
+    if (!pure && parsed.quote) bubble.append(node("blockquote", parsed.quote, "chat-quote"));
+    bubble.append(node("p", text));
+  } else {
+    const text = pure ? stripSystemBlocks(part.text) : part.text.trim();
+    if (!text) return;
+    bubble.append(node("p", text));
   }
   if (!bubble.childElementCount) return;
   if (part.cut) bubble.append(node("span", `… 另有 ${number.format(part.cut)} 字符`, "muted small"));
@@ -127,10 +211,21 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   const filesButton = byId<HTMLButtonElement>("showFiles");
   const sessionsButton = byId<HTMLButtonElement>("showSessions");
   const agent = byId<HTMLSelectElement>("sessionAgent");
+  const agentLabel = byId("sessionAgentLabel");
+  const agentPick = byId<HTMLButtonElement>("sessionAgentPick");
+  const agentPickLogo = byId("sessionAgentPickLogo");
+  const agentPickText = byId("sessionAgentPickText");
+  const agentMenu = byId("sessionAgentMenu");
   const search = byId<HTMLInputElement>("sessionSearch");
   const date = byId<HTMLInputElement>("sessionDate");
   const browseButton = byId<HTMLButtonElement>("browseSessions");
   const dateButton = byId<HTMLButtonElement>("findSessionsByDate");
+  const calendarButton = byId<HTMLButtonElement>("calendarSessions");
+  const calendarView = byId("sessionCalendar");
+  const calendarTitle = byId("calendarTitle");
+  const calendarGrid = byId("calendarGrid");
+  const calendarHint = byId("calendarHint");
+  const calendarDayPanel = byId("calendarDayPanel");
   const dateForm = byId<HTMLFormElement>("sessionDateForm");
   const fromDate = byId<HTMLInputElement>("sessionFrom");
   const toDate = byId<HTMLInputElement>("sessionTo");
@@ -145,7 +240,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   const exportFrom = byId<HTMLInputElement>("sessionExportFrom");
   const exportTo = byId<HTMLInputElement>("sessionExportTo");
   const cleanExport = byId<HTMLInputElement>("cleanSessionExport");
-  const cleanView = byId<HTMLInputElement>("cleanSessionView");
+  const detailLevel = byId<HTMLInputElement>("detailLevel");
+  const detailLevelName = byId("detailLevelName");
   const toggleAll = byId<HTMLButtonElement>("toggleAllSessions");
   const classify = byId<HTMLInputElement>("cindyClassify");
   const sourceButton = byId<HTMLButtonElement>("showSessionSource");
@@ -176,8 +272,20 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   let exporting = false;
   let readVersion = 0;
   let listError = "";
+  let calendarMode = false;
+  let calendarMonth = "";
+  let calendarDays = new Map<string, AgentSession[]>();
+  let calendarSkipped = 0;
+  let calendarLoading = false;
+  let calendarError = "";
+  let calendarVersion = 0;
+  let calendarDay: string | undefined;
+  let calendarChecked = new Set<string>();
+  let calendarClean = true;
+  let calendarExportButton: HTMLButtonElement | undefined;
 
   date.value = fromDate.value = toDate.value = localToday();
+  renderAgentPick();
 
   function setPage(sessions: boolean) {
     document.body.classList.toggle("show-sessions", sessions);
@@ -223,7 +331,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   async function loadTranscript(prepend = false) {
     if (prepend && (loadingOlder || !before)) return;
     const row = selected;
-    const clean = cleanView.checked;
+    const level = Number(detailLevel.value);
+    const clean = level >= 2;
     const version = prepend ? readVersion : ++readVersion;
     if (!prepend) {
       before = 0;
@@ -241,7 +350,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       const previousTop = reading.scrollTop;
       const content = document.createDocumentFragment();
       for (const part of result.parts) {
-        const item = clean ? readingPart(part) : partNode(part);
+        if (level === 1 && (part.kind === "thinking" || part.kind === "tool_result")) continue;
+        const item = level >= 2 ? readingPart(part, level === 3) : partNode(part);
         if (item) content.append(item);
       }
       before = result.before;
@@ -269,14 +379,29 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     }
   }
 
+  function messageSummary(row: AgentSession) {
+    const prompts = row.prompts ?? 0;
+    const replies = row.replies ?? 0;
+    const total = row.messages || prompts + replies;
+    if (prompts || replies) return `${number.format(prompts)}问${number.format(replies)}答 · 累计${number.format(total)}条`;
+    return total ? `${number.format(total)} 条消息` : "";
+  }
+
   function rowNode(row: AgentSession) {
     const item = node("button", "", "session-row");
     item.type = "button";
     item.dataset.key = row.key;
     item.setAttribute("aria-pressed", String(row.key === selected?.key));
     const timestamp = row.rangeLast || (dateMode ? row.started : row.updated);
-    const summary = [agentName(row.agent), dateTime(timestamp), row.models[0], row.messages ? `${number.format(row.messages)} 条消息` : ""];
-    item.append(node("strong", sessionTitle(row)), node("span", summary.filter(Boolean).join(" · "), "muted small"));
+    const summary = [agentName(row.agent), dateTime(timestamp), row.models[0], messageSummary(row)];
+    const body = node("span", "", "session-row-body");
+    body.append(node("strong", sessionTitle(row)), node("span", summary.filter(Boolean).join(" · "), "muted small"));
+    if (agent.value === "all") {
+      item.classList.add("has-agent");
+      item.append(agentLogo(row.agent), body);
+    } else {
+      item.append(body);
+    }
     item.onclick = () => select(row, true);
     return item;
   }
@@ -296,23 +421,275 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   }
 
   function updateGroupSelection() {
+    const dated = dateMode && !!appliedDates;
     for (const group of list.querySelectorAll<HTMLDetailsElement>(".session-group")) {
       const active = group.dataset.folder === selectedGroup;
       group.dataset.selected = String(active);
-      group.querySelector<HTMLButtonElement>(".session-group-export")!.classList.toggle("hide", !active);
+      const button = group.querySelector<HTMLButtonElement>(".session-group-export")!;
+      button.classList.toggle("hide", agent.value !== "all" && !active);
+      button.textContent = dated ? "导出该日期" : "导出 ZIP";
+      button.title = dated ? "导出该项目在所选日期内、各 Agent 的对话 Markdown" : "将该组匹配的会话导出为 ZIP";
     }
     byId("sessionEmpty").textContent = selectedGroup === undefined
       ? "选择一条会话查看内容"
       : "已选中分组，可导出为 ZIP。";
   }
 
+  // The calendar buckets a month's sessions by date in one CLI call. Non-Cindy
+  // sessions carry their creation date only, so they belong to that day, which
+  // also matches what the dated export accepts for them.
+  const stamp = (row: AgentSession) => {
+    for (const value of [row.updated, row.rangeLast, row.started]) {
+      if (!value) continue;
+      const at = Date.parse(value);
+      if (Number.isFinite(at)) return at;
+    }
+    return 0;
+  };
+
+  const monthLabel = (month: string) => {
+    const [year, value] = month.split("-");
+    return `${year} 年 ${Number(value)} 月`;
+  };
+
+  function dayLabel(day: string) {
+    const [year, month, value] = day.split("-").map(Number);
+    const at = new Date(year!, month! - 1, value!);
+    return `${month} 月 ${value} 日 星期${"日一二三四五六"[at.getDay()]}`;
+  }
+
+  function shiftMonth(month: string, delta: number) {
+    const [year, value] = month.split("-").map(Number);
+    const at = new Date(year!, value! - 1 + delta, 1);
+    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function calendarGroups() {
+    const map = new Map<string, AgentSession[]>();
+    for (const row of calendarDay ? (calendarDays.get(calendarDay) ?? []) : []) {
+      const items = map.get(row.agent);
+      if (items) items.push(row);
+      else map.set(row.agent, [row]);
+    }
+    return [...map].map(([id, items]) => {
+      items.sort((left, right) => stamp(right) - stamp(left));
+      return { agent: id, rows: items, last: stamp(items[0]!) };
+    }).sort((left, right) => right.last - left.last || agentName(left.agent).localeCompare(agentName(right.agent), "zh"));
+  }
+
+  function updateCalendarExport() {
+    if (!calendarExportButton) return;
+    calendarExportButton.disabled = exporting || !calendarChecked.size;
+    calendarExportButton.textContent = calendarChecked.size
+      ? `导出所选 Agent（${calendarChecked.size}）`
+      : "导出所选 Agent";
+  }
+
+  async function exportCalendarDay() {
+    const day = calendarDay;
+    if (!day || exporting || !calendarChecked.size) return;
+    const items = calendarGroups()
+      .filter((group) => calendarChecked.has(group.agent))
+      .flatMap((group) => group.rows.map((row) => ({ key: row.key, name: sessionTitle(row), folder: agentName(group.agent) })));
+    if (!items.length) return;
+    setExporting(true);
+    clearFeedback();
+    try {
+      const result = await Service.exportAgentSessions(`Agent 会话 ${day}`, items, calendarClean, "zip", { from: day, to: day });
+      if (!result.matched) {
+        feedback.textContent = "没有可导出的会话。";
+        return;
+      }
+      archivePath = result.path;
+      const empty = result.empty ? ` · ${number.format(result.empty)} 个没有可导出内容` : "";
+      const skipped = result.skipped ? ` · ${number.format(result.skipped)} 个仅有元数据或读取失败` : "";
+      feedback.textContent = archivePath
+        ? `已导出 ${number.format(result.exported)} / ${number.format(result.matched)} 个会话${empty}${skipped}。`
+        : `没有可导出的会话${empty}${skipped}。`;
+      archiveLink.textContent = "查看导出位置";
+      archiveLink.classList.toggle("hide", !archivePath);
+    } catch (error) {
+      feedback.textContent = message(error);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function renderCalendar() {
+    layout.classList.add("calendar");
+    browseButton.disabled = false;
+    dateButton.disabled = false;
+    browseButton.classList.remove("on");
+    dateButton.classList.remove("on");
+    calendarButton.classList.add("on");
+    browseButton.setAttribute("aria-pressed", "false");
+    dateButton.setAttribute("aria-pressed", "false");
+    calendarButton.setAttribute("aria-pressed", "true");
+    agentLabel.classList.add("hide");
+    agentPick.classList.add("hide");
+    closeAgentMenu();
+    dateForm.classList.add("hide");
+    byId("sessionFilters").classList.add("hide");
+    byId("sessionDateActions").classList.add("hide");
+    calendarView.classList.remove("hide");
+    list.classList.add("hide");
+    more.classList.add("hide");
+    calendarExportButton = undefined;
+    calendarTitle.textContent = monthLabel(calendarMonth);
+    calendarHint.textContent = calendarError || (calendarLoading ? "正在读取本月会话…"
+      : "非 Cindy 会话按创建日期归入当天，Cindy 按消息日期归入。");
+    const [year, month] = calendarMonth.split("-").map(Number);
+    const offset = (new Date(year!, month! - 1, 1).getDay() + 6) % 7;
+    const length = new Date(year!, month!, 0).getDate();
+    const today = localToday();
+    calendarGrid.replaceChildren();
+    for (let blank = 0; blank < offset; blank++) calendarGrid.append(node("span", "", "calendar-blank"));
+    for (let value = 1; value <= length; value++) {
+      const key = `${calendarMonth}-${String(value).padStart(2, "0")}`;
+      const dayRows = calendarDays.get(key) ?? [];
+      const agentIds = [...new Set(dayRows.map((row) => row.agent))];
+      const cell = node("button", "", "calendar-cell");
+      cell.type = "button";
+      cell.dataset.day = key;
+      cell.classList.toggle("has-sessions", !!dayRows.length);
+      cell.classList.toggle("today", key === today);
+      cell.classList.toggle("picked", key === calendarDay);
+      cell.setAttribute("aria-pressed", String(key === calendarDay));
+      if (dayRows.length) {
+        const summary = `${dayLabel(key)}：${agentIds.map(agentName).join("、")}，共 ${number.format(dayRows.length)} 个会话`;
+        cell.setAttribute("aria-label", summary);
+        cell.title = summary;
+      }
+      cell.append(node("span", String(value), "calendar-date"));
+      if (dayRows.length) cell.append(node("span", number.format(dayRows.length), "calendar-badge"));
+      cell.onclick = () => {
+        calendarDay = key;
+        calendarChecked.clear();
+        render();
+      };
+      calendarGrid.append(cell);
+    }
+    calendarDayPanel.replaceChildren();
+    if (!calendarDay) {
+      calendarDayPanel.append(node("p", "选择日期，查看当天有对话的 Agent。", "muted small"));
+    } else {
+      const dayRows = calendarDays.get(calendarDay) ?? [];
+      const groups = calendarGroups();
+      const head = node("div", "", "calendar-day-head");
+      head.append(node("strong", dayLabel(calendarDay)));
+      head.append(node("span", `${number.format(groups.length)} 个 Agent · ${number.format(dayRows.length)} 个会话`, "muted small"));
+      if (groups.length) {
+        const all = groups.every((group) => calendarChecked.has(group.agent));
+        const pick = node("button", all ? "清空" : "全选", "btn tiny ghost");
+        pick.type = "button";
+        pick.onclick = () => {
+          calendarChecked.clear();
+          if (!all) for (const group of groups) calendarChecked.add(group.agent);
+          renderCalendar();
+        };
+        head.append(node("span", "", "grow"), pick);
+      }
+      calendarDayPanel.append(head);
+      if (groups.length) {
+        const foot = node("div", "", "calendar-export");
+        const cleanLabel = node("label", "", "session-clean small");
+        const cleanBox = document.createElement("input");
+        cleanBox.type = "checkbox";
+        cleanBox.checked = calendarClean;
+        cleanBox.onchange = () => { calendarClean = cleanBox.checked; };
+        cleanLabel.append(cleanBox, document.createTextNode(" 纯净导出"));
+        const button = node("button", "导出所选 Agent", "btn tiny primary");
+        button.type = "button";
+        button.onclick = () => void exportCalendarDay();
+        calendarExportButton = button;
+        foot.append(cleanLabel, node("span", "", "grow"), button);
+        calendarDayPanel.append(foot);
+        updateCalendarExport();
+      }
+      if (!groups.length) {
+        calendarDayPanel.append(node("p", "当天没有会话。", "muted small"));
+      } else {
+        for (const group of groups) {
+          const option = node("label", "", "calendar-agent");
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = calendarChecked.has(group.agent);
+          box.onchange = () => {
+            if (box.checked) calendarChecked.add(group.agent);
+            else calendarChecked.delete(group.agent);
+            updateCalendarExport();
+          };
+          const main = node("span", "", "calendar-agent-main");
+          const latest = group.rows[0]!.updated || group.rows[0]!.rangeLast;
+          main.append(node("strong", agentName(group.agent)));
+          main.append(node("span", `${number.format(group.rows.length)} 个会话${latest ? ` · 最后修改 ${dateTime(latest)}` : ""}`, "muted small"));
+          option.append(box, agentLogo(group.agent), main);
+          calendarDayPanel.append(option);
+          const sessions = node("div", "", "calendar-sessions");
+          for (const row of group.rows) {
+            const item = node("button", "", "calendar-session");
+            item.type = "button";
+            item.append(node("span", sessionTitle(row)));
+            const detail = [row.topic, dateTime(row.rangeLast || row.updated)].filter(Boolean).join(" · ");
+            if (detail) item.append(node("span", detail, "muted small"));
+            item.onclick = () => select(row, true);
+            sessions.append(item);
+          }
+          calendarDayPanel.append(sessions);
+        }
+      }
+    }
+    let total = 0;
+    for (const dayRows of calendarDays.values()) total += dayRows.length;
+    count.textContent = calendarLoading ? "正在读取本月会话…"
+      : `${monthLabel(calendarMonth)} · ${number.format(calendarDays.size)} 天有对话 · ${number.format(total)} 个会话${calendarSkipped ? ` · ${number.format(calendarSkipped)} 个会话读取失败` : ""}`;
+    updateToggleAll();
+  }
+
+  async function loadCalendar(month: string) {
+    const version = ++calendarVersion;
+    calendarMonth = month;
+    calendarLoading = true;
+    calendarError = "";
+    calendarSkipped = 0;
+    calendarChecked.clear();
+    if (calendarDay && !calendarDay.startsWith(`${month}-`)) calendarDay = undefined;
+    render();
+    try {
+      const result = await Service.agentCalendar(month);
+      if (version !== calendarVersion) return;
+      calendarDays = new Map(Object.entries(result.days ?? {}));
+      calendarSkipped = result.skipped;
+    } catch (error) {
+      if (version !== calendarVersion) return;
+      calendarDays = new Map();
+      calendarError = message(error);
+    } finally {
+      if (version === calendarVersion) {
+        calendarLoading = false;
+        render();
+      }
+    }
+  }
+
   function render() {
+    if (calendarMode) {
+      renderCalendar();
+      return;
+    }
+    agentLabel.classList.remove("hide");
+    agentPick.classList.remove("hide");
+    layout.classList.remove("calendar");
+    calendarView.classList.add("hide");
+    calendarButton.classList.remove("on");
+    calendarButton.setAttribute("aria-pressed", "false");
+    list.classList.remove("hide");
     const matches = filteredRows();
     if (selected && !matches.some((row) => row.key === selected?.key)) select();
     if (selectedGroup !== undefined && !matches.some((row) => groupKeyFor(row) === selectedGroup)) selectedGroup = undefined;
     const picking = !!agent.value;
     browseButton.disabled = !picking;
-    dateButton.disabled = !picking || agent.value === "all";
+    dateButton.disabled = !picking;
     browseButton.classList.toggle("on", !dateMode);
     dateButton.classList.toggle("on", dateMode);
     browseButton.setAttribute("aria-pressed", String(!dateMode));
@@ -449,6 +826,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     exporting = value;
     mergeDates.disabled = zipDates.disabled = value;
     exportButton.disabled = value || !selected?.readable;
+    updateCalendarExport();
     for (const button of list.querySelectorAll<HTMLButtonElement>(".session-group-export")) button.disabled = value;
   }
 
@@ -549,6 +927,53 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     }
   }
 
+  function renderAgentPick() {
+    const chosen = agent.selectedOptions[0];
+    agentPickText.textContent = chosen?.textContent || "选择 Agent";
+    paintAgentLogo(agentPickLogo, agent.value);
+    agentMenu.replaceChildren();
+    for (const option of agent.options) {
+      const item = node("button", "", "agent-menu-item");
+      item.type = "button";
+      item.dataset.value = option.value;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(option.value === agent.value));
+      item.append(agentLogo(option.value), node("span", option.textContent || "", "agent-menu-label"));
+      item.onclick = () => {
+        closeAgentMenu();
+        if (option.value === agent.value) return;
+        agent.value = option.value;
+        pickAgent(option.value);
+      };
+      agentMenu.append(item);
+    }
+  }
+
+  function openAgentMenu() {
+    if (!agentMenu.childElementCount) renderAgentPick();
+    agentMenu.classList.remove("hide");
+    agentPick.setAttribute("aria-expanded", "true");
+    const picked = agentMenu.querySelector<HTMLElement>('[aria-selected="true"]') || agentMenu.firstElementChild as HTMLElement | null;
+    picked?.focus();
+    picked?.scrollIntoView({ block: "nearest" });
+  }
+
+  function closeAgentMenu() {
+    if (agentMenu.classList.contains("hide")) return;
+    agentMenu.classList.add("hide");
+    agentPick.setAttribute("aria-expanded", "false");
+  }
+
+  function pickAgent(value: string) {
+    renderAgentPick();
+    if (!value) dateMode = false;
+    search.value = "";
+    const again = dateMode && !!value;
+    resetDateResults();
+    criteriaChanged();
+    if (again && (fromDate.value || toDate.value)) void findDates();
+  }
+
   async function refresh() {
     if (refreshButton.disabled) return;
     refreshButton.disabled = true;
@@ -565,12 +990,14 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
         agent.add(new Option(`${agentName(key)} · ${number.format(total)}`, key));
       }
       agent.value = previous === "all" || counts.has(previous) ? previous : "";
+      renderAgentPick();
       if (!agent.value) {
         dateMode = false;
-        resetDateResults();
+        if (!calendarMode) resetDateResults();
       }
       render();
-      if (dateMode && appliedDates) await findDates();
+      if (calendarMode) await loadCalendar(calendarMonth);
+      else if (dateMode && appliedDates) await findDates();
       else if (selected) select(rows.find((row) => row.key === selected?.key));
     } catch (error) {
       listError = message(error);
@@ -597,23 +1024,59 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     resumeFiles();
   };
   search.oninput = criteriaChanged;
-  agent.onchange = () => {
-    if (agent.value === "all" || !agent.value) dateMode = false;
-    search.value = "";
-    resetDateResults();
-    criteriaChanged();
+  agent.onchange = () => pickAgent(agent.value);
+  agentPick.onclick = () => {
+    if (agentMenu.classList.contains("hide")) openAgentMenu();
+    else closeAgentMenu();
   };
+  document.addEventListener("click", (event) => {
+    const target = event.target as Node;
+    if (agentMenu.contains(target) || agentPick.contains(target)) return;
+    closeAgentMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeAgentMenu();
+  });
   for (const [button, byDate] of [[browseButton, false], [dateButton, true]] as const) {
     button.onclick = () => {
-      if (dateMode === byDate) return;
+      if (dateMode === byDate && !calendarMode) return;
+      calendarMode = false;
       dateMode = byDate;
       search.value = "";
       resetDateResults();
       criteriaChanged();
     };
   }
+  calendarButton.onclick = () => {
+    if (calendarMode) return;
+    calendarMode = true;
+    dateMode = false;
+    search.value = "";
+    calendarMonth = calendarMonth || localToday().slice(0, 7);
+    resetDateResults();
+    criteriaChanged();
+    if (!rows) void refresh();
+    else if (!calendarDays.size) void loadCalendar(calendarMonth);
+  };
+  byId("calendarPrev").onclick = () => void loadCalendar(shiftMonth(calendarMonth, -1));
+  byId("calendarNext").onclick = () => void loadCalendar(shiftMonth(calendarMonth, 1));
+  byId("calendarToday").onclick = () => {
+    const month = localToday().slice(0, 7);
+    calendarDay = localToday();
+    calendarChecked.clear();
+    if (month === calendarMonth && calendarDays.size) render();
+    else void loadCalendar(month);
+  };
   classify.onchange = () => { selectedGroup = undefined; criteriaChanged(); };
-  cleanView.onchange = () => void loadTranscript();
+  const snapDetail = () => {
+    const level = Math.min(3, Math.max(0, Math.round(Number(detailLevel.value))));
+    detailLevel.value = String(level);
+    detailLevelName.textContent = detailLevelNames[level] ?? "纯净";
+    detailLevel.setAttribute("aria-valuenow", String(level));
+    void loadTranscript();
+  };
+  detailLevel.oninput = snapDetail;
+  detailLevel.onchange = snapDetail;
   older.onclick = () => void loadTranscript(true);
   reading.addEventListener("scroll", () => {
     if (reading.scrollTop <= 24 && older.textContent === "加载更早消息") void loadTranscript(true);
@@ -717,6 +1180,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   document.addEventListener("keydown", (event) => {
     if (page.classList.contains("hide") || exportDialog.open || archiveDialog.open || !(event.ctrlKey || event.metaKey)) return;
     if (event.key.toLowerCase() === "f") {
+      if (calendarMode) return;
       event.preventDefault();
       search.focus();
     } else if (event.key.toLowerCase() === "r") {

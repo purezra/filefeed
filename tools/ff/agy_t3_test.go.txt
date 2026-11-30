@@ -1,0 +1,58 @@
+package sessions
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestAgyFilesIncludeT3CodeProfiles(t *testing.T) {
+	root := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", root)
+	} else {
+		t.Setenv("HOME", root)
+	}
+	t3 := filepath.Join(root, "t3")
+	t.Setenv("T3CODE_HOME", t3)
+
+	id := "9e34603e-401b-4c10-8f8d-b9220ec94e67"
+	path := filepath.Join(t3, "userdata", "providers", "antigravity", "profile", "antigravity-acp",
+		"brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+	cliID := "1cb890c9-43b4-4d17-9298-2e9fa1801511"
+	cliPath := filepath.Join(root, ".gemini", "antigravity-cli", "brain", cliID,
+		".system_generated", "logs", "transcript_full.jsonl")
+	body := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-27T07:31:32Z","content":"<USER_REQUEST>\n看下该app内的任务界面\n</USER_REQUEST>"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T07:31:32Z","model":"claude-opus-5-5-high","content":"先看任务界面怎么做的。","thinking":"先看结构"}
+`
+	for _, p := range []string{path, cliPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := map[string]string{}
+	for _, f := range agyFiles() {
+		got[f.key] = f.path
+	}
+	if got["agy:"+id] != path || got["agy:"+cliID] != cliPath {
+		t.Fatalf("agy files = %#v", got)
+	}
+
+	var out bytes.Buffer
+	if err := WriteMarkdown(&out, Session{Agent: "agy", ID: id, Title: "任务界面", Path: path}, "Antigravity CLI"); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{"看下该app内的任务界面", "先看任务界面怎么做的。", "先看结构"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("export missing %q\n%s", want, text)
+		}
+	}
+}

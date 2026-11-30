@@ -1,8 +1,10 @@
 package sessions
 
 import (
+	"database/sql"
 	"encoding/json"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -44,4 +46,44 @@ func FileFeedDatedParts(s Session, each func(time.Time, Part) bool) error {
 
 func FileFeedWriteMarkdown(w io.Writer, s Session, name string, read func(func(Part) bool) error) error {
 	return writeMarkdown(w, s, name, "File", s.Path, false, read)
+}
+
+// FileFeedTurns is how many prompts and replies the listing already counted
+// for the session file. Messages on the row is their sum.
+func FileFeedTurns(path string) (prompts, replies int) {
+	mu.Lock()
+	defer mu.Unlock()
+	st := cache[path]
+	if st == nil {
+		return 0, 0
+	}
+	for _, d := range st.Days.all() {
+		prompts += d.Prompts
+		replies += d.Replies
+	}
+	return prompts, replies
+}
+
+// openCodeSideParts is a Rune session's reply text. OpenCode 2 used to keep
+// it in session_message.data.content; Rune leaves that array empty and writes
+// the same parts to session_part.
+func openCodeSideParts(db *sql.DB, sessionID string) (map[string][]json.RawMessage, error) {
+	rows, err := db.Query(`SELECT message_id, data FROM session_part WHERE session_id = ? ORDER BY ordinal`, sessionID)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]json.RawMessage{}
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], append(json.RawMessage(nil), raw...))
+	}
+	return out, rows.Err()
 }

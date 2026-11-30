@@ -69,6 +69,9 @@ func TestDateExportAcrossCindyTopicsAndPiFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if all := listDateMatches("all", dates); all.Skipped != 0 || len(all.Rows) != 4 {
+		t.Fatalf("all matches = %+v", all)
+	}
 	for _, agent := range []string{"cindy", "pi"} {
 		result := listDateMatches(agent, dates)
 		if result.Skipped != 0 || len(result.Rows) != 2 {
@@ -138,6 +141,29 @@ func TestDateExportAcrossCindyTopicsAndPiFolders(t *testing.T) {
 			archive.Close()
 			verify(body.String())
 		}
+	}
+	month, err := listCalendar("2026-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for day, count := range map[string]int{"2026-11-21": 3, "2026-11-22": 4, "2026-11-23": 1} {
+		if got := len(month.Days[day]); got != count {
+			t.Errorf("calendar %s = %d sessions, want %d: %+v", day, got, count, month.Days[day])
+		}
+	}
+	for _, row := range month.Days["2026-11-22"] {
+		if row.Agent == "cindy" && row.RangeLast == "" {
+			t.Errorf("cindy calendar row missing range last: %+v", row)
+		}
+	}
+	if month.Skipped != 0 {
+		t.Errorf("calendar skipped %d sessions", month.Skipped)
+	}
+	if short, err := listCalendar("202611"); err != nil || short.Month != "2026-11" || len(short.Days) != len(month.Days) {
+		t.Errorf("compact month = %+v, %v", short, err)
+	}
+	if _, err := listCalendar("2026-13"); err == nil {
+		t.Error("invalid month accepted")
 	}
 }
 

@@ -67,7 +67,7 @@ func listDateMatches(agent string, dates dateRange) dateMatches {
 	result := dateMatches{Rows: []sessionRow{}}
 	names := loadTopicNames()
 	for _, s := range localSessions(agent) {
-		if agent != "cindy" {
+		if rowAgent(s.Session) != "cindy" {
 			if dates.includes(s.Start) {
 				result.Rows = append(result.Rows, row(s, names))
 			}
@@ -89,5 +89,6 @@ func listDateMatches(agent string, dates dateRange) dateMatches {
 			result.Rows = append(result.Rows, matched)
 		}
 	}
+	fillOpenCodeTurns(result.Rows)
 	return result
 }

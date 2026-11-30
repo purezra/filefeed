@@ -125,6 +125,8 @@ type sessionRow struct {
 	Models    []string `json:"models"`
 	Size      int64    `json:"size"`
 	Messages  int      `json:"messages"`
+	Prompts   int      `json:"prompts,omitempty"`
+	Replies   int      `json:"replies,omitempty"`
 	Input     int      `json:"input"`
 	Output    int      `json:"output"`
 	Cache     int      `json:"cache"`
@@ -145,8 +147,10 @@ func row(s sessions.Managed, names map[string]string) sessionRow {
 		}
 		return t.Local().Format(time.RFC3339)
 	}
+	prompts, replies := sessions.FileFeedTurns(s.Path)
 	out := sessionRow{
 		Key: sessions.SessionRef(s.Session), Agent: rowAgent(s.Session), ID: s.ID, Title: s.Title, Folder: s.Cwd,
+		Prompts: prompts, Replies: replies,
 		Path: s.Path, Started: when(s.Start), Updated: when(s.Last), Models: models, Size: s.Size, Messages: s.Messages,
 		Input: s.Input, Output: s.Output, Cache: s.CacheRead + s.CacheWrite, Readable: s.Transcript,
 	}
@@ -199,9 +203,10 @@ func desktop(args []string) error {
 		for _, s := range all {
 			rows = append(rows, row(s, names))
 		}
+		fillOpenCodeTurns(rows)
 		return encode(rows)
 	case args[0] == "list-range" && len(args) == 4:
-		if !agentID.MatchString(args[1]) || args[1] == "all" {
+		if !agentID.MatchString(args[1]) {
 			return errors.New("请选择一个 Agent")
 		}
 		dates, err := parseDateRange(args[2], args[3])
@@ -212,6 +217,12 @@ func desktop(args []string) error {
 			return errors.New("请选择开始日期或结束日期")
 		}
 		return encode(listDateMatches(args[1], dates))
+	case args[0] == "calendar" && len(args) == 2:
+		result, err := listCalendar(args[1])
+		if err != nil {
+			return err
+		}
+		return encode(result)
 	case args[0] == "batch" && len(args) == 2:
 		result, err := exportBatch(args[1])
 		if err != nil {

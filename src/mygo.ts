@@ -18,6 +18,16 @@ export interface AgentBatch {
   empty: number;
 }
 
+/**
+ * AgentCalendar buckets one month's sessions by local date. Days maps
+ * YYYY-MM-DD to the sessions that have a conversation on that date.
+ */
+export interface AgentCalendar {
+  month: string;
+  days: Record<string, AgentSession[]>;
+  skipped: number;
+}
+
 export interface AgentDateMatches {
   rows: AgentSession[];
   skipped: number;
@@ -55,6 +65,8 @@ export interface AgentSession {
   models: string[];
   size: number;
   messages: number;
+  prompts?: number;
+  replies?: number;
   input: number;
   output: number;
   cache: number;
@@ -177,6 +189,7 @@ export interface VideoFilter {
 
 /** Service 的方法会被 mygo generate 变成前端的类型化函数。 */
 export const Service = {
+  agentCalendar: bind<[string], AgentCalendar>("Service.AgentCalendar", (month: string) => [month]),
   agentDateSessions: bind<[string, AgentDateRange], AgentDateMatches>("Service.AgentDateSessions", (agent: string, dates: AgentDateRange) => [agent, dates]),
   agentSessions: bind<[], AgentSession[]>("Service.AgentSessions", () => []),
   agentTranscript: bind<[string, boolean, AgentDateRange, number], AgentTranscript>("Service.AgentTranscript", (key: string, clean: boolean, dates: AgentDateRange, before: number) => [key, clean, dates, before]),

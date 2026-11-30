@@ -30,6 +30,8 @@ type AgentSession struct {
 	Models    []string `json:"models"`
 	Size      int64    `json:"size"`
 	Messages  int      `json:"messages"`
+	Prompts   int      `json:"prompts,omitempty"`
+	Replies   int      `json:"replies,omitempty"`
 	Input     int      `json:"input"`
 	Output    int      `json:"output"`
 	Cache     int      `json:"cache"`
@@ -60,6 +62,14 @@ type AgentDateRange struct {
 type AgentDateMatches struct {
 	Rows    []AgentSession `json:"rows"`
 	Skipped int            `json:"skipped"`
+}
+
+// AgentCalendar buckets one month's sessions by local date. Days maps
+// YYYY-MM-DD to the sessions that have a conversation on that date.
+type AgentCalendar struct {
+	Month   string                    `json:"month"`
+	Days    map[string][]AgentSession `json:"days"`
+	Skipped int                       `json:"skipped"`
 }
 
 type AgentArchive struct {
@@ -133,6 +143,12 @@ func (s Service) AgentSessions(ctx context.Context) ([]AgentSession, error) {
 func (s Service) AgentDateSessions(ctx context.Context, agent string, dates AgentDateRange) (AgentDateMatches, error) {
 	var result AgentDateMatches
 	err := s.sessionCommand(ctx, &result, "list-range", agent, dates.From, dates.To)
+	return result, err
+}
+
+func (s Service) AgentCalendar(ctx context.Context, month string) (AgentCalendar, error) {
+	var result AgentCalendar
+	err := s.sessionCommand(ctx, &result, "calendar", month)
 	return result, err
 }
 

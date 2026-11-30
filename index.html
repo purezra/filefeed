@@ -184,11 +184,20 @@
     <main id="sessionPage" class="hide" aria-label="Agent 会话">
       <div class="session-controls">
         <div class="session-choice">
-          <label for="sessionAgent" class="muted small">Agent</label>
-          <select id="sessionAgent" class="input sel"><option value="">选择 Agent</option></select>
+          <label for="sessionAgentPick" id="sessionAgentLabel" class="muted small">Agent</label>
+          <select id="sessionAgent" class="hide" tabindex="-1" aria-hidden="true"><option value="">选择 Agent</option></select>
+          <div class="agent-picker">
+            <button id="sessionAgentPick" class="agent-pick" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="sessionAgentLabel">
+              <span id="sessionAgentPickLogo" class="agent-logo" aria-hidden="true"></span>
+              <span id="sessionAgentPickText" class="agent-pick-text">选择 Agent</span>
+              <span class="agent-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="sessionAgentMenu" class="agent-menu hide" role="listbox" aria-label="选择 Agent"></div>
+          </div>
           <div class="seg session-mode" role="group" aria-label="查找方式">
             <button id="browseSessions" class="on" aria-pressed="true">浏览会话</button>
             <button id="findSessionsByDate" aria-pressed="false">按日期查找</button>
+            <button id="calendarSessions" aria-pressed="false">日历</button>
           </div>
           <span class="grow"></span>
           <button id="openSessionArchive" class="btn ghost" title="将指定日期活跃的会话完整归档">归档工具</button>
@@ -226,6 +235,21 @@
         <section class="session-browser" aria-label="会话列表">
           <div id="sessionList"></div>
           <button id="moreSessions" class="btn ghost hide">加载更多</button>
+          <div id="sessionCalendar" class="session-calendar hide">
+            <div class="calendar-head">
+              <button id="calendarPrev" class="btn tiny ghost" type="button" aria-label="上个月">‹</button>
+              <strong id="calendarTitle"></strong>
+              <button id="calendarNext" class="btn tiny ghost" type="button" aria-label="下个月">›</button>
+              <span class="grow"></span>
+              <button id="calendarToday" class="btn tiny ghost" type="button">本月</button>
+            </div>
+            <div class="calendar-week" aria-hidden="true">
+              <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+            </div>
+            <div id="calendarGrid" class="calendar-grid" role="group" aria-label="会话日历"></div>
+            <p id="calendarHint" class="small muted"></p>
+            <div id="calendarDayPanel" class="calendar-day"></div>
+          </div>
         </section>
         <section id="sessionDetail" class="session-detail" aria-label="会话内容">
           <div id="sessionEmpty" class="session-empty muted">选择一条会话查看内容</div>
@@ -236,7 +260,13 @@
                 <span id="sessionDetailAgent" class="muted small"></span>
                 <div class="grow"></div>
                 <button id="showSessionSource" class="btn tiny ghost">源文件位置</button>
-                <label class="session-clean small" title="只显示对话正文，隐藏思考、工具调用和工具结果"><input id="cleanSessionView" type="checkbox" checked />纯净显示</label>
+                <label class="detail-level small" title="四档吸附。最右是纯净问答：问句只留你写的内容，回答保留。">
+                  <span id="detailLevelName">纯净</span>
+                  <span class="detail-slider">
+                    <input id="detailLevel" type="range" min="0" max="3" step="1" value="3" list="detailTicks" aria-valuemin="0" aria-valuemax="3" aria-valuenow="3" />
+                    <span class="detail-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  </span>
+                </label>
                 <button id="exportSession" class="btn tiny">导出 Markdown</button>
               </div>
               <h2 id="sessionTitle" tabindex="-1"></h2>
