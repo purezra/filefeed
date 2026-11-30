@@ -11,3 +11,4 @@ mygo_windows_*.syso
 /final.png
 /ui*.png
 /v[0-9]*.png
+/FileFeedGo_*.exe
