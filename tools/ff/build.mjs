@@ -32,6 +32,14 @@ func piTranscriptEntries(path string, add func(piEntry, bool, Part) bool) error 
 replace('!bytes.Contains(b, piMessage) && e.Type != "compaction"', 'e.Type != "message" && e.Type != "compaction"');
 replace('var piMessage = []byte(`"type":"message"`)\n\n', '');
 replace('if !add(p.Role != "assistant", p) {', 'if !add(branch[i], p.Role != "assistant", p) {');
+replace('case "claude", "qoder",', 'case "grok", "hermes", "claude", "qoder",');
+replace('switch s.Agent {\n\tcase "opencode":', `switch s.Agent {
+	case "grok":
+		return fileFeedGrok(s, true, func(_ time.Time, p Part) bool { return add(p.Role == "user", p) })
+	case "hermes":
+		return fileFeedHermes(s, func(_ time.Time, p Part) bool { return add(p.Role == "user", p) })
+	case "opencode":`);
+replace('"math"', '"math"\n\t"time"');
 writeFileSync(transcript, source);
 copyFileSync(
   new URL("magpie_parts.go.txt", import.meta.url),

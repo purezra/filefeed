@@ -16,6 +16,7 @@
         <nav class="seg app-pages" aria-label="页面">
           <button id="showFiles" class="on" aria-pressed="true">文件看板</button>
           <button id="showSessions" aria-pressed="false">Agent 会话</button>
+          <button id="showHeat" aria-pressed="false">热力图</button>
         </nav>
         <span class="muted small" id="status">就绪</span>
         <div class="grow"></div>
@@ -181,6 +182,48 @@
       <span id="footRange" class="muted"></span>
     </footer>
 
+    <main id="heatPage" class="hide" aria-label="热力图看板">
+      <form id="heatControls" class="heat-bar">
+        <label>时间范围
+          <select id="heatRange" class="input">
+            <option value="hours">近几小时</option>
+            <option value="days">近几天</option>
+            <option value="weeks">近几周</option>
+            <option value="months">近几月</option>
+            <option value="today">今天</option>
+            <option value="week">当前周</option>
+            <option value="month">当前月</option>
+            <option value="custom">自选日期</option>
+          </select>
+        </label>
+        <label id="heatAmountField"><input id="heatAmount" class="input" type="number" min="1" max="999" value="24" aria-label="回溯数量" /> <span id="heatUnit">小时</span></label>
+        <div id="heatDates" class="heat-dates hide">
+          <label>开始 <input id="heatFrom" class="input" type="date" /></label>
+          <label>结束 <input id="heatTo" class="input" type="date" /></label>
+        </div>
+        <button class="btn tiny primary" type="submit">统计</button>
+        <details id="heatAgents">
+          <summary class="btn tiny ghost" id="heatAgentSummary">Agent</summary>
+          <div class="heat-agent-menu">
+            <div class="heat-agent-actions">
+              <button class="btn tiny ghost" id="heatAllAgents" type="button">全选</button>
+              <button class="btn tiny ghost" id="heatNoAgents" type="button">清空</button>
+            </div>
+            <div id="heatAgentList" class="heat-agent-list"></div>
+          </div>
+        </details>
+        <div class="seg" id="heatStyle" aria-label="图表样式">
+          <button type="button" data-style="grid" class="on" aria-pressed="true">热力图</button>
+          <button type="button" data-style="days" aria-pressed="false">每日</button>
+          <button type="button" data-style="projects" aria-pressed="false">项目</button>
+        </div>
+      </form>
+      <p id="heatStatus" class="small muted" role="status" title="有消息时间的会话按消息计入，其余按会话开始时间计入。"></p>
+      <div id="heatView"></div>
+      <section id="heatDetail" class="heat-detail hide" aria-label="当天项目统计"></section>
+    </main>
+    <div id="heatTip" class="heat-tip hide" role="tooltip"></div>
+
     <main id="sessionPage" class="hide" aria-label="Agent 会话">
       <div class="session-controls">
         <div class="session-choice">
@@ -223,6 +266,7 @@
       </div>
       <div class="session-status">
         <span id="sessionCount" class="muted small" role="status"></span>
+        <button id="clearHeatSessions" class="btn tiny ghost hide" type="button">清除热力图筛选</button>
         <span id="sessionFeedback" class="small" role="status"></span>
         <button id="showSessionArchive" class="btn tiny ghost hide">查看归档位置</button>
         <span class="grow"></span>

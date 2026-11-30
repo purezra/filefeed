@@ -1,5 +1,6 @@
 import { Service, type SearchQuery, type Config, type Preset, type TypeGroup, type FileItem, type ImageFilter, type VideoFilter } from "./mygo";
 import { bindSessions } from "./agent-sessions";
+import { bindHeatmap } from "./heatmap";
 
 // ------------------------------------------------------------------ 常量
 const TYPE_GROUPS: Record<string, string[]> = {
@@ -329,7 +330,7 @@ function scheduleAutoRefresh(seconds: number) {
   window.clearInterval(refreshTimer);
   $("#btn-refresh").title = `立即刷新（Ctrl+R） · 自动每 ${seconds} 秒`;
   refreshTimer = window.setInterval(() => {
-    if (!document.hidden && !document.body.classList.contains("show-sessions") && !state.busy && state.exts.length) void runSearch(false);
+    if (!document.hidden && !document.body.classList.contains("show-sessions") && !document.body.classList.contains("show-heat") && !state.busy && state.exts.length) void runSearch(false);
   }, seconds * 1000);
 }
 
@@ -948,7 +949,7 @@ function bind() {
   });
 
   document.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (presetDialog.open || document.body.classList.contains("show-sessions")) return;
+    if (presetDialog.open || document.body.classList.contains("show-sessions") || document.body.classList.contains("show-heat")) return;
     if (e.key === "Escape") {
       document.querySelectorAll(".modal").forEach((m) => m.classList.add("hide"));
       if (sel.size) {
@@ -977,7 +978,8 @@ function bind() {
 // ------------------------------------------------------------------ 启动
 async function boot() {
   bind();
-  bindSessions(copyText, () => void runSearch(false));
+  const openHeatSessions = bindSessions(copyText, () => void runSearch(false));
+  bindHeatmap(openHeatSessions);
   const cfg = await Service.config();
   state.config = cfg;
   state.exts = cfg.exts;

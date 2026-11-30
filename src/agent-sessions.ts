@@ -16,7 +16,7 @@ const names: Record<string, string> = {
   "workbuddy-ai": "WorkBuddy AI", codebuddy: "CodeBuddy", hermes: "Hermes Agent",
   alma: "Alma", liveagent: "LiveAgent", "minimax-code": "MiniMax Code", raft: "Raft",
 };
-const agentName = (id: string) => names[id] || id;
+export const agentName = (id: string) => names[id] || id;
 
 // A brand SVG when one exists, otherwise the agent's initial in a soft tile.
 // Mono brand SVGs paint with currentColor, so the tile must stay neutral.
@@ -61,7 +61,7 @@ function paintAgentLogo(span: HTMLElement, id: string) {
   span.title = agentName(id);
 }
 
-function agentLogo(id: string) {
+export function agentLogo(id: string) {
   const span = node("span", "", "agent-logo");
   span.setAttribute("aria-hidden", "true");
   paintAgentLogo(span, id);
@@ -254,6 +254,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   const title = byId("sessionTitle");
   const count = byId("sessionCount");
   const feedback = byId("sessionFeedback");
+  const clearHeat = byId("clearHeatSessions");
   const pageSize = 100;
   let rows: AgentSession[] | undefined;
   let limit = pageSize;
@@ -283,13 +284,19 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   let calendarChecked = new Set<string>();
   let calendarClean = true;
   let calendarExportButton: HTMLButtonElement | undefined;
+  let heatScope: { project: string; label: string; keys: Set<string> } | undefined;
 
   date.value = fromDate.value = toDate.value = localToday();
   renderAgentPick();
 
   function setPage(sessions: boolean) {
     document.body.classList.toggle("show-sessions", sessions);
+    document.body.classList.remove("show-heat");
     page.classList.toggle("hide", !sessions);
+    byId("heatPage").classList.add("hide");
+    byId("heatTip").classList.add("hide");
+    byId("showHeat").classList.remove("on");
+    byId("showHeat").setAttribute("aria-pressed", "false");
     for (const [button, active] of [[filesButton, !sessions], [sessionsButton, sessions]] as const) {
       button.classList.toggle("on", active);
       button.setAttribute("aria-pressed", String(active));
@@ -411,13 +418,14 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     if (!agent.value) return [];
     return ((dateMode ? dateRows : rows) ?? []).filter((row) => {
       if (agent.value !== "all" && row.agent !== agent.value) return false;
+      if (heatScope && !heatScope.keys.has(row.key)) return false;
       const haystack = `${sessionTitle(row)}\n${row.title}\n${row.folder}\n${row.channel ?? ""}\n${row.topic ?? ""}\n${row.topicId ?? ""}\n${row.id}\n${agentName(row.agent)}\n${row.models.join(" ")}`.toLowerCase();
       return words.every((word) => haystack.includes(word));
     });
   }
 
   function groupKeyFor(row: AgentSession) {
-    return classify.checked && row.channel ? row.channel : row.folder;
+    return !heatScope && classify.checked && row.channel ? row.channel : row.folder;
   }
 
   function updateGroupSelection() {
@@ -673,6 +681,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   }
 
   function render() {
+    clearHeat.classList.toggle("hide", !heatScope);
     if (calendarMode) {
       renderCalendar();
       return;
@@ -697,11 +706,11 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     dateForm.classList.toggle("hide", !dateMode);
     byId("sessionDateRule").textContent = dateRule(agent.value);
     byId("sessionFilters").classList.toggle("hide", !picking || (dateMode && !appliedDates));
-    byId("cindyClassifyLabel").classList.toggle("hide", agent.value !== "all" && agent.value !== "cindy");
+    byId("cindyClassifyLabel").classList.toggle("hide", !!heatScope || (agent.value !== "all" && agent.value !== "cindy"));
     byId("sessionDateActions").classList.toggle("hide", !dateMode || !matches.length);
     mergeDates.classList.toggle("hide", agent.value !== "cindy");
     applyDates.disabled = finding;
-    const classifying = classify.checked;
+    const classifying = !heatScope && classify.checked;
     const collapsed = new Set(Array.from(list.querySelectorAll<HTMLDetailsElement>(".session-group:not([open])"), (group) => group.dataset.folder));
     const openedTopics = new Set(Array.from(list.querySelectorAll<HTMLDetailsElement>(".session-topic[open]"), (group) => group.dataset.folder));
     const groups = new Map<string, AgentSession[]>();
@@ -733,7 +742,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     for (const [groupKey, group] of ordered) {
       const panel = node("details", "", "session-group");
       panel.dataset.folder = groupKey;
-      panel.open = !collapsed.has(groupKey);
+      panel.open = !!heatScope || !collapsed.has(groupKey);
       const heading = node("summary", "", "session-group-title");
       const main = node("span", "", "session-group-main");
       const byChannel = classifying && !!group[0]?.channel;
@@ -797,6 +806,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     const skipped = dateMode && dateSkipped ? ` · ${number.format(dateSkipped)} 个会话读取失败` : "";
     count.textContent = (dateMode ? appliedDates : rows && picking)
       ? `显示 ${number.format(Math.min(limit, matches.length))} / ${number.format(matches.length)} 个会话${skipped}` : "";
+    if (heatScope) count.textContent = `${heatScope.project} · ${heatScope.label} · ${count.textContent}`;
     if (!matches.length) {
       const empty = listError || (!rows ? "正在查找本地会话…"
         : !rows.length ? "尚未发现本地 Agent 会话。"
@@ -965,6 +975,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   }
 
   function pickAgent(value: string) {
+    heatScope = undefined;
     renderAgentPick();
     if (!value) dateMode = false;
     search.value = "";
@@ -999,6 +1010,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       if (calendarMode) await loadCalendar(calendarMonth);
       else if (dateMode && appliedDates) await findDates();
       else if (selected) select(rows.find((row) => row.key === selected?.key));
+      else if (heatScope) select(filteredRows().find((row) => row.readable), true);
     } catch (error) {
       listError = message(error);
       render();
@@ -1019,7 +1031,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     if (!rows) void refresh();
   };
   filesButton.onclick = () => {
-    if (page.classList.contains("hide")) return;
+    if (page.classList.contains("hide") && !document.body.classList.contains("show-heat")) return;
     setPage(false);
     resumeFiles();
   };
@@ -1039,7 +1051,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   });
   for (const [button, byDate] of [[browseButton, false], [dateButton, true]] as const) {
     button.onclick = () => {
-      if (dateMode === byDate && !calendarMode) return;
+      if (dateMode === byDate && !calendarMode && !heatScope) return;
+      heatScope = undefined;
       calendarMode = false;
       dateMode = byDate;
       search.value = "";
@@ -1049,6 +1062,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   }
   calendarButton.onclick = () => {
     if (calendarMode) return;
+    heatScope = undefined;
     calendarMode = true;
     dateMode = false;
     search.value = "";
@@ -1188,4 +1202,27 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       void refresh();
     }
   });
+
+  clearHeat.onclick = () => {
+    heatScope = undefined;
+    criteriaChanged();
+  };
+
+  return (id: string, project: string, label: string, keys: string[]) => {
+    setPage(true);
+    closeAgentMenu();
+    calendarMode = dateMode = false;
+    search.value = "";
+    if (![...agent.options].some((option) => option.value === id)) {
+      agent.add(new Option(agentName(id), id));
+    }
+    agent.value = id;
+    renderAgentPick();
+    resetDateResults();
+    heatScope = { project, label, keys: new Set(keys) };
+    criteriaChanged();
+    const matches = filteredRows();
+    if (matches.length) select(matches.find((row) => row.readable) ?? matches[0], true);
+    if (matches.length < heatScope.keys.size) void refresh();
+  };
 }

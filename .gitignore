@@ -5,6 +5,7 @@ node_modules/
 /.agents/
 /vendor/
 /tools/ff/vendor/
+/tools/ff/resources/
 /resources/windows-*/ff.exe
 mygo_windows_*.syso
 /final.png

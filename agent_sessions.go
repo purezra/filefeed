@@ -146,6 +146,38 @@ func (s Service) AgentDateSessions(ctx context.Context, agent string, dates Agen
 	return result, err
 }
 
+type HeatAgent struct {
+	Agent    string   `json:"agent"`
+	Chars    int      `json:"chars"`
+	Sessions []string `json:"sessions"`
+}
+
+type HeatProject struct {
+	Name   string      `json:"name"`
+	Folder string      `json:"folder"`
+	Chars  int         `json:"chars"`
+	Agents []HeatAgent `json:"agents"`
+}
+
+type HeatDay struct {
+	Chars    int           `json:"chars"`
+	Projects []HeatProject `json:"projects"`
+}
+
+type Heatmap struct {
+	From    string             `json:"from"`
+	To      string             `json:"to"`
+	Days    map[string]HeatDay `json:"days"`
+	Agents  []string           `json:"agents"`
+	Skipped map[string]int     `json:"skipped"`
+}
+
+func (s Service) AgentHeatmap(ctx context.Context, from, to string) (Heatmap, error) {
+	var result Heatmap
+	err := s.sessionCommand(ctx, &result, "heatmap", from, to)
+	return result, err
+}
+
 func (s Service) AgentCalendar(ctx context.Context, month string) (AgentCalendar, error) {
 	var result AgentCalendar
 	err := s.sessionCommand(ctx, &result, "calendar", month)

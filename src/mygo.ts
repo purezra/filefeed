@@ -108,6 +108,32 @@ export interface FileItem {
   media: MediaProperties;
 }
 
+export interface HeatAgent {
+  agent: string;
+  chars: number;
+  sessions: string[];
+}
+
+export interface HeatDay {
+  chars: number;
+  projects: HeatProject[];
+}
+
+export interface HeatProject {
+  name: string;
+  folder: string;
+  chars: number;
+  agents: HeatAgent[];
+}
+
+export interface Heatmap {
+  from: string;
+  to: string;
+  days: Record<string, HeatDay>;
+  agents: string[];
+  skipped: Record<string, number>;
+}
+
 export interface ImageFilter {
   exts: string[];
   ratio: string;
@@ -191,6 +217,7 @@ export interface VideoFilter {
 export const Service = {
   agentCalendar: bind<[string], AgentCalendar>("Service.AgentCalendar", (month: string) => [month]),
   agentDateSessions: bind<[string, AgentDateRange], AgentDateMatches>("Service.AgentDateSessions", (agent: string, dates: AgentDateRange) => [agent, dates]),
+  agentHeatmap: bind<[string, string], Heatmap>("Service.AgentHeatmap", (from: string, to: string) => [from, to]),
   agentSessions: bind<[], AgentSession[]>("Service.AgentSessions", () => []),
   agentTranscript: bind<[string, boolean, AgentDateRange, number], AgentTranscript>("Service.AgentTranscript", (key: string, clean: boolean, dates: AgentDateRange, before: number) => [key, clean, dates, before]),
   /** Config 返回当前配置（文件不存在时返回默认值）。 */

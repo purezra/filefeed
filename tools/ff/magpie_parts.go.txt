@@ -4,8 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"net/url"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 // FileFeedParts exposes the same uncapped message stream that WriteMarkdown
@@ -20,13 +24,45 @@ func FileFeedParts(s Session, each func(Part) bool) error {
 	return readTranscript(s, func(_ bool, part Part) bool { return each(part) })
 }
 
+// FileFeedDatedParts is also used by Cindy's existing date-based exports.
 func FileFeedDatedParts(s Session, each func(time.Time, Part) bool) error {
 	if !Reads(s.Agent) {
 		return ErrNotRead
 	}
-	if s.Agent != "cindy" || s.Path == "" {
+	if s.Path == "" || !readable(s) {
 		return ErrNoTranscript
 	}
+	switch s.Agent {
+	case "grok":
+		return fileFeedGrok(s, false, each)
+	case "hermes":
+		return fileFeedHermes(s, each)
+	case "pi", "raft", "cindy", "omp":
+		return fileFeedPi(s, each)
+	case "codex", "claude", "qoder", "qoder-cn":
+		// Read timestamped events from this session's file without importing the parent transcript.
+		var at time.Time
+		return readTranscriptOf(s, func(line []byte) bool {
+			at, _ = time.Parse(time.RFC3339Nano, gjson.GetBytes(line, "timestamp").String())
+			if at.IsZero() {
+				at = s.Start
+			}
+			return true
+		}, func(_ bool, part Part) bool { return each(at, part) })
+	default:
+		return FileFeedParts(s, func(part Part) bool { return each(s.Start, part) })
+	}
+}
+
+func FileFeedMessageTimes(agent string) bool {
+	switch agent {
+	case "grok", "hermes", "cindy", "pi", "raft", "omp", "codex", "claude", "qoder", "qoder-cn":
+		return true
+	}
+	return false
+}
+
+func fileFeedPi(s Session, each func(time.Time, Part) bool) error {
 	return piTranscriptEntries(s.Path, func(entry piEntry, _ bool, part Part) bool {
 		if entry.Type != "message" {
 			return true
@@ -40,8 +76,119 @@ func FileFeedDatedParts(s Session, each func(time.Time, Part) bool) error {
 				at = time.UnixMilli(int64(millis))
 			}
 		}
+		if at.IsZero() && s.Agent != "cindy" {
+			at = s.Start
+		}
 		return at.IsZero() || each(at, part)
 	})
+}
+
+func fileFeedGrok(s Session, full bool, each func(time.Time, Part) bool) error {
+	// Replayed updates in a fork belong to the original session's statistics.
+	var since time.Time
+	if !full {
+		since = s.Start.Truncate(time.Second)
+	}
+	_, err := scanAt(s.Path, 0, nil, func(line []byte, _, _ int64) bool {
+		event := gjson.ParseBytes(line)
+		update := event.Get("params.update")
+		at := numTS(line)
+		if micros := event.Get("timestamp_us").Int(); micros > 0 {
+			at = time.UnixMicro(micros)
+		}
+		if at.IsZero() {
+			at = s.Start
+		}
+		if !since.IsZero() && at.Before(since) {
+			return true
+		}
+		content := update.Get("content")
+		switch update.Get("sessionUpdate").String() {
+		case "user_message_chunk", "agent_message_chunk":
+			if content.Get("type").String() != "text" || update.Get("_meta.hostTurn").Bool() {
+				return true
+			}
+			role := "assistant"
+			if update.Get("sessionUpdate").String() == "user_message_chunk" {
+				role = "user"
+			}
+			return each(at, Part{Role: role, Kind: "text", Text: content.Get("text").String()})
+		case "agent_thought_chunk":
+			if full {
+				return each(at, Part{Role: "assistant", Kind: "thinking", Text: content.Get("text").String()})
+			}
+		case "tool_call":
+			if full {
+				name := update.Get("_meta.x\\.ai/tool.name").String()
+				if name == "" {
+					name = update.Get("title").String()
+				}
+				return each(at, Part{Role: "assistant", Kind: "tool_use", Name: name, Text: update.Get("rawInput").String()})
+			}
+		case "tool_call_update":
+			status := update.Get("status").String()
+			if full && (status == "completed" || status == "failed") {
+				out := update.Get("rawOutput")
+				if !out.Exists() || out.Type == gjson.Null {
+					out = content
+				}
+				return each(at, Part{Role: "tool", Kind: "tool_result", Text: out.String()})
+			}
+		}
+		return true
+	})
+	return err
+}
+
+func fileFeedHermes(s Session, each func(time.Time, Part) bool) error {
+	i := strings.LastIndexByte(s.Path, '#')
+	if i < 0 {
+		return ErrNoTranscript
+	}
+	sid, err := url.QueryUnescape(s.Path[i+1:])
+	if err != nil {
+		return err
+	}
+	storeMu.RLock()
+	defer storeMu.RUnlock()
+	mu.Lock()
+	release := useDBs()
+	db := openDB(s.Path[:i])
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		release()
+		mu.Unlock()
+	}()
+	if db == nil {
+		return ErrNoTranscript
+	}
+	more := true
+	return newHermesDB(db).eachMessage(db, sid, func(m hermesMessage) {
+		if more && (m.role == "user" || m.role == "assistant") {
+			at := hermesTime(m.at)
+			if at.IsZero() {
+				at = s.Start
+			}
+			more = each(at, Part{Role: m.role, Kind: "text", Text: hermesText(m.content)})
+		}
+	})
+}
+
+func FileFeedInstalledAgents() []string {
+	var agents []string
+	for agent, command := range cliOf {
+		if lookOK(command) {
+			agents = append(agents, agent)
+		}
+	}
+	for _, dir := range CindyDirs() {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			agents = append(agents, "cindy")
+			break
+		}
+	}
+	return agents
 }
 
 func FileFeedWriteMarkdown(w io.Writer, s Session, name string, read func(func(Part) bool) error) error {

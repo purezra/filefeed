@@ -217,6 +217,12 @@ func desktop(args []string) error {
 			return errors.New("请选择开始日期或结束日期")
 		}
 		return encode(listDateMatches(args[1], dates))
+	case args[0] == "heatmap" && len(args) == 3:
+		result, err := buildHeatmap(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		return encode(result)
 	case args[0] == "calendar" && len(args) == 2:
 		result, err := listCalendar(args[1])
 		if err != nil {
