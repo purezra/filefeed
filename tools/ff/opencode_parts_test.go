@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yetone/magpie/internal/sessions"
 )
@@ -63,6 +64,15 @@ func TestOpenCodeRuneReplyIsExported(t *testing.T) {
 	}
 	if !ok {
 		t.Fatal("rune session was not listed")
+	}
+	var dated bytes.Buffer
+	if err := writeMarkdown(&dated, found, true, dateRange{
+		start: time.UnixMilli(11), end: time.UnixMilli(12), messageTimes: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(dated.String(), "看下菜单") || !strings.Contains(dated.String(), "改好了") {
+		t.Fatal("dated Rune export did not keep just the matching reply")
 	}
 	var sawQuestion, sawAnswer bool
 	if err := sessions.FileFeedParts(found, func(part sessions.Part) bool {

@@ -17,6 +17,8 @@ var (
 	cindySpeaker       = regexp.MustCompile(`(?m)^\[发言人\][ \t]*([^(@·\r\n]+)[^\r\n]*\r?\n`)
 	cindyNote          = regexp.MustCompile(`(?m)^\[(?:渠道说明|UI language)\][^\n]*\n?`)
 	cindyMeta          = regexp.MustCompile(`(?s)<group_chat_context>.*?</group_chat_context>\s*|<group_chat_attachments>.*?</group_chat_attachments>\s*|<reply_context>.*?</reply_context>\s*|<bot_persona>.*?</bot_persona>\s*|<group_history_result>.*?</group_history_result>\s*`)
+	userRequest        = regexp.MustCompile(`(?is)<user_request>(.*?)</user_request>`)
+	harnessContext     = regexp.MustCompile(`(?is)<t3_code_instructions>.*?</t3_code_instructions>|<t3_context\b[^>]*>.*?</t3_context>|<runtime_info>.*?</runtime_info>|<system-reminder>.*?</system-reminder>`)
 )
 
 func writeCleanMarkdown(w io.Writer, s sessions.Session, read func(func(sessions.Part) bool) error) error {
@@ -27,7 +29,14 @@ func writeCleanMarkdown(w io.Writer, s sessions.Session, read func(func(sessions
 			_, writeErr = fmt.Fprintf(out, format, args...)
 		}
 	}
-	title := strings.Join(strings.Fields(s.Title), " ")
+	title := cleanQuestion(s.Title)
+	if s.Agent == "cindy" {
+		title = cleanDatedCindyQuestion(title)
+	}
+	title = strings.Join(strings.Fields(title), " ")
+	if runes := []rune(title); len(runes) > 100 {
+		title = string(runes[:100]) + "…"
+	}
 	if title == "" {
 		title = "未命名会话"
 	}
@@ -77,6 +86,9 @@ func writeCleanMarkdown(w io.Writer, s sessions.Session, read func(func(sessions
 	if writeErr != nil {
 		return writeErr
 	}
+	if written == 0 {
+		return errNoDatedContent
+	}
 	return out.Flush()
 }
 
@@ -106,6 +118,10 @@ func cleanDatedCindyQuestion(text string) string {
 }
 
 func cleanQuestion(text string) string {
+	if match := userRequest.FindStringSubmatch(text); match != nil {
+		text = match[1]
+	}
+	text = harnessContext.ReplaceAllString(text, "")
 	text = environmentContext.ReplaceAllString(text, "")
 	var kept []string
 	for line := range strings.SplitSeq(text, "\n") {

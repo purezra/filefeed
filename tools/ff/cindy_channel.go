@@ -14,18 +14,42 @@ type cindyLabel struct {
 	Topic   string
 }
 
+type cindyChannelFacts struct {
+	Kind, Name, Chat, Bot string
+	Group                 cindyGroupFacts
+}
+
+type cindyGroupFacts struct {
+	Topics          map[string]string
+	Threads         []string
+	Reply, MostUsed string
+}
+
 // cindyChannelFile labels a Cindy session from its channel note and the
 // conversation structure the session recorded.
 func cindyChannelFile(folder, path string, names map[string]string) cindyLabel {
-	body, err := os.ReadFile(path)
-	if err != nil {
-		body = nil
-	}
-	return cindyChannel(folder, body, path, names)
+	facts, _ := readSessionMemo("cindy-channel", path, func() (cindyChannelFacts, error) {
+		body, err := os.ReadFile(path)
+		return channelFacts(body), err
+	})
+	return labelChannel(folder, facts, path, names)
 }
 
 func cindyChannel(folder string, body []byte, path string, names map[string]string) cindyLabel {
+	return labelChannel(folder, channelFacts(body), path, names)
+}
+
+func channelFacts(body []byte) cindyChannelFacts {
 	kind, name, chat, bot := scanCindyChannel(body)
+	facts := cindyChannelFacts{Kind: kind, Name: name, Chat: chat, Bot: bot}
+	if kind == "tg-group" {
+		facts.Group = groupFacts(body)
+	}
+	return facts
+}
+
+func labelChannel(folder string, facts cindyChannelFacts, path string, names map[string]string) cindyLabel {
+	kind, name, chat, bot := facts.Kind, facts.Name, facts.Chat, facts.Bot
 	switch kind {
 	case "tg-dm":
 		who := bot
@@ -41,7 +65,7 @@ func cindyChannel(folder string, body []byte, path string, names map[string]stri
 		if name == "" {
 			channel = "Telegram 群"
 		}
-		topicID, topic := groupTopic(body, chat, cindyTopicIDs(path, cindyBotID(folder, bot), chat), names)
+		topicID, topic := labelGroup(facts.Group, chat, cindyTopicIDs(path, cindyBotID(folder, bot), chat), names)
 		return cindyLabel{Channel: channel, TopicID: topicID, Topic: topic}
 	case "dc-dm":
 		return cindyLabel{Channel: "Discord 私聊"}
@@ -68,26 +92,35 @@ func cindyChannel(folder string, body []byte, path string, names map[string]stri
 // passing mention of 话题「…」 in the conversation is not a topic name, so it
 // is ignored.
 func groupTopic(body []byte, chat string, valid map[string]bool, names map[string]string) (id, topic string) {
+	return labelGroup(groupFacts(body), chat, valid, names)
+}
+
+func groupFacts(body []byte) cindyGroupFacts {
+	counts, order := countThreads(body)
+	picked, _ := mostCounted(counts, order)
+	return cindyGroupFacts{forumTopics(body), order, firstReplyTopic(body), picked}
+}
+
+func labelGroup(facts cindyGroupFacts, chat string, valid map[string]bool, names map[string]string) (id, topic string) {
 	if names == nil {
 		names = map[string]string{}
 	}
-	topics := forumTopics(body)
+	topics := facts.Topics
 	for thread, name := range topics {
 		if name != "" && names[chat+"#"+thread] == "" {
 			names[chat+"#"+thread] = name
 		}
 	}
-	threads, order := countThreads(body)
 	if valid == nil {
 		valid = map[string]bool{}
 	}
-	for thread := range threads {
+	for _, thread := range facts.Threads {
 		valid[thread] = true
 	}
-	if thread := firstReplyTopic(body, valid); thread != "" {
-		id = thread
-	} else if thread, n := mostCounted(threads, order); n > 0 {
-		id = thread
+	if facts.Reply != "" && valid[facts.Reply] {
+		id = facts.Reply
+	} else {
+		id = facts.MostUsed
 	}
 	if id == "" && valid["1"] {
 		id = "1"
@@ -113,7 +146,7 @@ func groupTopic(body []byte, chat string, valid map[string]bool, names map[strin
 
 // firstReplyTopic reads the topic id from the root message the first turn
 // replied to. Telegram numbers a topic's root message with its thread id.
-func firstReplyTopic(body []byte, valid map[string]bool) string {
+func firstReplyTopic(body []byte) string {
 	i := bytes.Index(body, []byte("<reply_context>"))
 	if i < 0 {
 		return ""
@@ -134,11 +167,7 @@ func firstReplyTopic(body []byte, valid map[string]bool) string {
 	if end == start {
 		return ""
 	}
-	id := string(window[start:end])
-	if valid[id] {
-		return id
-	}
-	return ""
+	return string(window[start:end])
 }
 
 // cindyBotID is the id in the session folder (telegram-9085529043). The note

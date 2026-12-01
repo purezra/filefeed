@@ -1,17 +1,14 @@
 # FileFeed (MyGo / Go 版)
 
-基于 **MyGo** 的 Windows 桌面版「新增文件看板」。无需 Python，安装包附带会话读取与归档组件 `ff.exe`。
+基于 **MyGo** 的 Windows 桌面版「新增文件看板」。无需 Python，便携版内置会话读取与归档组件 `ff.exe`。
 
 ## 成品
 
-```
-build\windows-amd64\FileFeed.exe                      ← 双击即用
-build\windows-amd64\ff.exe                            ← Agent 会话归档 CLI
-build\windows-amd64\filefeed-setup-0.1.0-amd64.exe    ← 安装包
-```
+`npm run build` 在项目根目录生成单文件便携版，例如 `FileFeedGo_0.0.002_12010033.exe`，双击即可运行。
+文件名包含递增版本号和本地打包时间，旧版移至 `build/portable/previous`。
+首次打包会从 GitHub 下载并校验固定版本的 UPX，后续打包使用本地缓存。
 
-首次运行会把内置的 `es.exe` 释放到 `%LOCALAPPDATA%\FileFeed\es.exe`，
-配置存到 `%LOCALAPPDATA%\FileFeed\config.json`。
+首次使用时自动将内置组件释放到 `%LOCALAPPDATA%\FileFeed`，配置存到同目录的 `config.json`。
 
 ## 依赖
 
@@ -36,18 +33,29 @@ build\windows-amd64\filefeed-setup-0.1.0-amd64.exe    ← 安装包
 
 ## Agent 会话
 
-打开「Agent 会话」，先选择 Agent，再使用「浏览会话」或「按日期查找」。可按标题、目录、渠道、话题和会话 ID 搜索。部分来源仅提供会话元数据，页面会显示正文是否可读。会话由本机读取，导出保存在本机。
+应用打开后进入「Agent 会话」。在「按时间导出」选择今天、最近 3 天或自定义日期，直接保存全部 Agent 的纯净 ZIP。在「按项目导出」搜索并选择项目目录，可导出该目录及子目录的全部对话。ZIP 中的 Markdown 按项目、Agent 和可识别的 Cindy 渠道归档。
 
-勾选「按渠道分类」后，Cindy 的 Telegram 群按「群 → 话题 → 会话」展开。筛选后，群标题同时显示命中的话题数和本地已识别的话题总数。话题 ID 从会话记录和 Cindy 的运行时目录读取。未识别的话题名称可写入 `%LOCALAPPDATA%\FileFeed\AgentTopics.json`，键为 `<chat_id>#<话题 ID>`，例如 `"-1003901021780#215": "日本影视作品"`。
+「浏览会话」默认按最近活跃时间显示项目和会话，可切换排序方向，按标题、目录、渠道、话题和会话 ID 搜索。选择 Cindy 可按自动化、电脑端、Telegram Bot 私聊、Telegram 群等来源筛选。自动化标记来自 Cindy 的任务记录，同一会话也可以保留它的原渠道。按渠道分类时，Telegram 群按「群 → 话题 → 会话」展开，群标题显示命中的话题数和本地已识别的话题总数。可在 `%LOCALAPPDATA%\FileFeed\AgentTopics.json` 补充话题名称，键为 `<chat_id>#<话题 ID>`。
 
 单条会话可导出 Markdown。选中分组后，组标题显示「导出 ZIP」。导出对话框可选择纯净正文，也可直接指定日期范围。
 
-日期按 Windows 本地时区计算，含开始和结束日期。只填开始日期时向后查找，只填结束日期时向前查找。日期模式可导出当前搜索匹配的全部会话，包括列表中尚未展开的组。
+日期按 Windows 本地时区计算，含开始和结束日期。首页 ZIP 按可读取的消息时间截取，缺少消息时间支持的来源按会话创建日期导出。浏览页的「按日期查找」支持单边范围，也可导出搜索命中的全部会话，包括列表中尚未展开的组。
 
 - **Cindy** 按每条消息的日期截取。点击「今天」，可以搜索 `Telegram` 缩小范围，再用「合并 Markdown」将多个话题保存为一个文件，或「导出结果为 ZIP」将会话分开保存。
 - **Pi 和其他 Agent** 按会话的创建日期筛选，跨已发现的工作目录查找，匹配的会话导出完整内容。
 
 「纯净显示」打开后先显示最新一页。上滑到顶部可继续加载更早消息。
+
+点击「安装 Agent Skill」可为 Claude Code、Codex、OpenCode、Pi、OMP、Grok Build、Hermes Agent 和 Cindy 安装同一份 `filefeed-sessions`。Codex、Pi 和 Cindy 使用用户共享的 `~/.agents/skills`，安装器也写入其余客户端可发现的用户目录。Skill 调用本机的 FileFeed CLI，可以直接问「FileFeedGo 最近 3 天，各 Agent 做了什么？」。
+
+```powershell
+.\ff.exe projects --match 'FileFeedGo'
+.\ff.exe export --project 'C:\Users\Administrator\FileFeedGo' --days 3 --output 'D:\filefeed-project.zip'
+```
+
+可加 `--agent cindy` 等参数限定来源。省略日期时导出项目的全部历史。命令返回 JSON，包含 ZIP 路径和导出计数。
+
+点击「启用终端命令」会把 FileFeed CLI 加入当前 Windows 用户的 PATH。重开终端后，在项目目录执行 `ff-claude-1`、`ff-all-1` 或 `ff-all-1-nocindy`，会将过去 24 小时的纯净 Markdown 写到同名文件夹内。直接命令支持 1–31 天，例如 `ff-all-7`。更长范围或其他 Agent 可通过 `ff ff-<agent>-<天数>` 调用。顶部「关于」中可随时查看完整命令示例。
 
 导出单条会话时，勾选「纯净显示」可按问答导出正文，省略思考、工具调用、工具结果和附件占位。未勾选时导出完整 Markdown。
 默认文件名使用 Agent 名称与本地导出时间（精确到分钟），例如 `pi_202611211523_filefeed_clean.md` 或 `claudecode_202611110021_filefeed.md`。

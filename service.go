@@ -5,9 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -273,25 +276,22 @@ func (Service) Search(q SearchQuery) SearchResult {
 		limit = 500
 	}
 
-	buckets := map[string][]FileItem{}
-	counts := map[string]int{}
-
-	for _, p := range paths {
+	type candidate struct {
+		item    FileItem
+		missing bool
+		err     error
+	}
+	inspect := func(p string) candidate {
 		low := strings.ToLower(p)
-		skip := false
 		for _, e := range excl {
 			if strings.Contains(low, e) {
-				skip = true
-				break
+				return candidate{}
 			}
-		}
-		if skip {
-			continue
 		}
 
 		st, serr := os.Stat(p)
 		if serr != nil || st.IsDir() {
-			continue
+			return candidate{}
 		}
 
 		created := st.ModTime()
@@ -305,10 +305,10 @@ func (Service) Search(q SearchQuery) SearchResult {
 			stamp = created
 		}
 		if stamp.Before(lo) {
-			continue
+			return candidate{}
 		}
 		if !hi.IsZero() && stamp.After(hi) {
-			continue
+			return candidate{}
 		}
 
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(p), "."))
@@ -316,33 +316,61 @@ func (Service) Search(q SearchQuery) SearchResult {
 			ext = "(无扩展名)"
 		}
 		matched, missing, media, err := filters.match(ext, p, st)
-		if err != nil {
-			res.OK, res.Error = false, "无法读取媒体属性："+err.Error()
-			return res
-		}
-		if missing {
-			res.MediaSkipped++
-		}
-		if !matched {
-			continue
+		if err != nil || !matched {
+			return candidate{missing: missing, err: err}
 		}
 
-		item := FileItem{
+		return candidate{item: FileItem{
 			Path:       p,
-			Name:       filepath.Base(p),
-			Dir:        filepath.Dir(p),
 			Ext:        ext,
 			Size:       st.Size(),
-			SizeText:   fmtSize(st.Size()),
 			CreatedAt:  created.Unix(),
 			ModifiedAt: modified.Unix(),
 			Stamp:      stamp.Unix(),
 			IsNew:      !created.Before(lo) && (hi.IsZero() || !created.After(hi)),
 			Media:      media,
+		}}
+	}
+	checked := make([]candidate, len(paths))
+	const chunk = 32
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min((len(paths)+chunk-1)/chunk, runtime.GOMAXPROCS(0), 12) {
+		workers.Go(func() {
+			for {
+				last := int(next.Add(chunk))
+				first := last - chunk
+				if first >= len(paths) {
+					return
+				}
+				for i := first; i < min(last, len(paths)); i++ {
+					checked[i] = inspect(paths[i])
+				}
+			}
+		})
+	}
+	workers.Wait()
+
+	buckets := map[string][]FileItem{}
+	counts := map[string]int{}
+	for _, check := range checked {
+		if check.err != nil {
+			res.OK, res.Error = false, "无法读取媒体属性："+check.err.Error()
+			return res
 		}
-		counts[ext]++
-		if len(buckets[ext]) < limit {
-			buckets[ext] = append(buckets[ext], item)
+		if check.missing {
+			res.MediaSkipped++
+		}
+		item := check.item
+		if item.Path == "" {
+			continue
+		}
+		counts[item.Ext]++
+		if len(buckets[item.Ext]) < limit {
+			item.Name = filepath.Base(item.Path)
+			item.Dir = filepath.Dir(item.Path)
+			item.SizeText = fmtSize(item.Size)
+			buckets[item.Ext] = append(buckets[item.Ext], item)
 		}
 	}
 

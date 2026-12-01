@@ -154,7 +154,7 @@ func parseHeatRange(from, to string) (dateRange, error) {
 	if fromErr != nil || toErr != nil || !start.Before(end) {
 		return dateRange{}, errors.New("请选择有效的统计时间范围")
 	}
-	return dateRange{start, end}, nil
+	return dateRange{start: start, end: end}, nil
 }
 
 func heatSession(s sessions.Session, dates dateRange) (map[string]int, error) {
@@ -166,11 +166,10 @@ func heatSession(s sessions.Session, dates dateRange) (map[string]int, error) {
 		return nil, nil
 	}
 	days := map[string]int{}
-	err := sessions.FileFeedDatedParts(s, func(at time.Time, part sessions.Part) bool {
-		if n := dialogueChars(part); n > 0 && dates.includes(at) {
-			days[at.Local().Format(time.DateOnly)] += n
+	err := scanDialogue(s, func(at time.Time, chars int) {
+		if dates.includes(at) {
+			days[at.Local().Format(time.DateOnly)] += chars
 		}
-		return true
 	})
 	return days, err
 }
@@ -184,16 +183,26 @@ func buildHeatmap(from, to string) (heatResult, error) {
 	folders := map[string]string{}
 	skipped := map[string]int{}
 	seen := map[string]bool{}
-	for _, s := range localSessions("all") {
+	installed := make(chan []string, 1)
+	go func() { installed <- sessions.FileFeedInstalledAgents() }()
+	all := localSessions("all")
+	type scanResult struct {
+		days map[string]int
+		err  error
+	}
+	scanned := scanSessions(all, func(s sessions.Session) scanResult {
+		days, err := heatSession(s, dates)
+		return scanResult{days, err}
+	})
+	for i, s := range all {
 		agent := rowAgent(s.Session)
 		seen[agent] = true
-		days, err := heatSession(s.Session, dates)
-		if err != nil {
+		if scanned[i].err != nil {
 			skipped[agent]++
 			continue
 		}
 		folder := heatFolderKey(s.Cwd)
-		for day, chars := range days {
+		for day, chars := range scanned[i].days {
 			if _, ok := folders[folder]; !ok {
 				folders[folder] = s.Cwd
 			}
@@ -204,7 +213,7 @@ func buildHeatmap(from, to string) (heatResult, error) {
 			counts[key] = count
 		}
 	}
-	for _, agent := range sessions.FileFeedInstalledAgents() {
+	for _, agent := range <-installed {
 		seen[agent] = true
 	}
 	agents := make([]string, 0, len(seen))

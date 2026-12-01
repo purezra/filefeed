@@ -2,10 +2,8 @@ package main
 
 import (
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -25,12 +23,7 @@ type mediaDLL struct {
 }
 
 var loadMediaDLL = sync.OnceValues(func() (*mediaDLL, error) {
-	compressed, err := gzip.NewReader(bytes.NewReader(compressedMediaDLL))
-	if err != nil {
-		return nil, err
-	}
-	defer compressed.Close()
-	contents, err := io.ReadAll(compressed)
+	contents, err := mediaDLLContents()
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +33,7 @@ var loadMediaDLL = sync.OnceValues(func() (*mediaDLL, error) {
 		return nil, err
 	}
 	if disk, _ := os.ReadFile(path); !bytes.Equal(disk, contents) {
-		if err := writeMediaDLL(path, contents); err != nil {
+		if err := writeRuntimeAsset(path, contents); err != nil {
 			return nil, err
 		}
 	}
@@ -67,29 +60,6 @@ var loadMediaDLL = sync.OnceValues(func() (*mediaDLL, error) {
 	}
 	return api, nil
 })
-
-func writeMediaDLL(path string, contents []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "mediainfo-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, writeErr := tmp.Write(contents)
-	closeErr := tmp.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		// A concurrent launch may have installed and loaded the same library.
-		if disk, _ := os.ReadFile(path); !bytes.Equal(disk, contents) {
-			return err
-		}
-	}
-	return nil
-}
 
 func readMediaProperties(path string, image bool) (MediaProperties, error) {
 	var props MediaProperties

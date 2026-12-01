@@ -1,9 +1,35 @@
 package main
 
 import (
+	"bytes"
+	"os"
 	"testing"
 	"time"
 )
+
+func TestUnpackSessionCLI(t *testing.T) {
+	dir := t.TempDir()
+	bin := []byte("session reader version one")
+	path, err := unpackSessionCLI(dir, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("damaged file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gotPath, err := unpackSessionCLI(dir, bin)
+	if err != nil || gotPath != path {
+		t.Fatalf("unpack returned %q, %v", gotPath, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, bin) {
+		t.Fatalf("cache contains %q, %v", got, err)
+	}
+	nextPath, err := unpackSessionCLI(dir, []byte("session reader version two"))
+	if err != nil || nextPath == path {
+		t.Fatalf("new version returned %q, %v", nextPath, err)
+	}
+}
 
 func TestBatchExportFilename(t *testing.T) {
 	local := time.FixedZone("UTC+8", 8*60*60)

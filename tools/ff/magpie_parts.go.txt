@@ -33,12 +33,14 @@ func FileFeedDatedParts(s Session, each func(time.Time, Part) bool) error {
 		return ErrNoTranscript
 	}
 	switch s.Agent {
+	case "opencode":
+		return openCodeDatedTranscript(s, func(at time.Time, _ bool, p Part) bool { return each(at, p) })
 	case "grok":
 		return fileFeedGrok(s, false, each)
 	case "hermes":
 		return fileFeedHermes(s, each)
 	case "pi", "raft", "cindy", "omp":
-		return fileFeedPi(s, each)
+		return fileFeedPi(s, false, each)
 	case "codex", "claude", "qoder", "qoder-cn":
 		// Read timestamped events from this session's file without importing the parent transcript.
 		var at time.Time
@@ -56,14 +58,56 @@ func FileFeedDatedParts(s Session, each func(time.Time, Part) bool) error {
 
 func FileFeedMessageTimes(agent string) bool {
 	switch agent {
-	case "grok", "hermes", "cindy", "pi", "raft", "omp", "codex", "claude", "qoder", "qoder-cn":
+	case "grok", "hermes", "cindy", "pi", "raft", "omp", "codex", "claude", "qoder", "qoder-cn", "opencode":
 		return true
 	}
 	return false
 }
 
-func fileFeedPi(s Session, each func(time.Time, Part) bool) error {
-	return piTranscriptEntries(s.Path, func(entry piEntry, _ bool, part Part) bool {
+// FileFeedDialogue uses the same Pi branch and timestamps without decoding
+// tool output and thinking blocks that never contribute to statistics.
+func FileFeedDialogue(s Session, each func(time.Time, Part) bool) error {
+	switch s.Agent {
+	case "pi", "raft", "cindy", "omp":
+		if !Reads(s.Agent) {
+			return ErrNotRead
+		}
+		if s.Path == "" {
+			return ErrNoTranscript
+		}
+		return fileFeedPi(s, true, each)
+	default:
+		return FileFeedDatedParts(s, each)
+	}
+}
+
+func fileFeedPiText(e piEntry) []Part {
+	if e.Type != "message" || e.Message == nil {
+		return nil
+	}
+	m := e.Message
+	var text string
+	if json.Unmarshal(m.Content, &text) == nil {
+		return []Part{textPart(m.Role, text)}
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(m.Content, &blocks) != nil {
+		return nil
+	}
+	var parts []Part
+	for _, block := range blocks {
+		if block.Type == "text" {
+			parts = append(parts, textPart(m.Role, block.Text))
+		}
+	}
+	return parts
+}
+
+func fileFeedPi(s Session, dialogue bool, each func(time.Time, Part) bool) error {
+	return piTranscriptEntriesWith(s.Path, dialogue, func(entry piEntry, _ bool, part Part) bool {
 		if entry.Type != "message" {
 			return true
 		}

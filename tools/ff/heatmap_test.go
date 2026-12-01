@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,39 @@ import (
 
 	"github.com/yetone/magpie/internal/sessions"
 )
+
+func TestPiHeatMemoFollowsBranchAndFileChanges(t *testing.T) {
+	root := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("LOCALAPPDATA", root)
+	} else {
+		t.Setenv("XDG_CACHE_HOME", root)
+	}
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
+	path := filepath.Join(root, "session.jsonl")
+	message := func(id, parent, role, text string) string {
+		return fmt.Sprintf(`{"type":"message","id":%q,"parentId":%q,"timestamp":%q,"message":{"role":%q,"content":%q}}`+"\n",
+			id, parent, at.Format(time.RFC3339), role, text)
+	}
+	data := message("a", "", "user", "问") + message("b", "a", "assistant", "旧答案") +
+		message("c", "a", "assistant", "答") + message("d", "c", "toolResult", strings.Repeat("x", 70<<10))
+	s := sessions.Session{Agent: "pi", Path: path, Start: at, Last: at}
+	dates := dateRange{start: at, end: at.Add(time.Second)}
+	for i, count := range []int{2, 2, 5} {
+		if i == 2 {
+			data += message("e", "b", "user", "续")
+		}
+		if i != 1 {
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := heatSession(s, dates)
+		if err != nil || got[at.Format(time.DateOnly)] != count {
+			t.Fatalf("iteration %d: got %v, want %d, err %v", i, got, count, err)
+		}
+	}
+}
 
 func TestFinishHeatRanksTheDaysFocus(t *testing.T) {
 	got := finishHeat("2026-11-30", "2026-11-30", map[heatKey]heatCount{
@@ -97,7 +131,7 @@ func TestHermesHeatUsesMessageTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := sessions.Session{Agent: "hermes", Path: path + "#local+session", Start: start, Last: replied}
-	dates := dateRange{replied.Add(-time.Hour), replied.Add(time.Hour)}
+	dates := dateRange{start: replied.Add(-time.Hour), end: replied.Add(time.Hour)}
 	days, err := heatSession(s, dates)
 	if err != nil || len(days) != 1 || days[replied.Format(time.DateOnly)] != 2 {
 		t.Fatalf("days = %v, err = %v", days, err)

@@ -17,9 +17,10 @@ import (
 )
 
 type batchEntry struct {
-	Key    string `json:"key"`
-	Name   string `json:"name"`
-	Folder string `json:"folder"`
+	Key    string   `json:"key"`
+	Name   string   `json:"name"`
+	Folder string   `json:"folder"`
+	Groups []string `json:"-"`
 }
 
 type batchManifest struct {
@@ -63,7 +64,25 @@ func exportBatch(manifestPath string) (batchResult, error) {
 	if err != nil {
 		return result, err
 	}
+	list := make(map[string]sessions.Session)
+	for _, s := range localSessions("all") {
+		list[sessions.SessionRef(s.Session)] = s.Session
+	}
+	return writeBatch(manifest, dates, func(key string) (sessions.Session, bool) {
+		if s, ok := list[key]; ok {
+			return s, true
+		}
+		return findBatchSession(key)
+	})
+}
+
+func writeBatch(manifest batchManifest, dates dateRange, find func(string) (sessions.Session, bool)) (batchResult, error) {
+	var result batchResult
 	result.Matched = len(manifest.Entries)
+	if result.Matched == 0 {
+		return result, nil
+	}
+	var err error
 	if manifest.Zip || manifest.Merge {
 		err = writeAtomic(manifest.Output, func(w io.Writer) error {
 			var archive *zip.Writer
@@ -73,7 +92,7 @@ func exportBatch(manifestPath string) (batchResult, error) {
 				return err
 			}
 			for i, entry := range manifest.Entries {
-				s, ok := findBatchSession(entry.Key)
+				s, ok := find(entry.Key)
 				if !ok {
 					result.skip(entry, "找不到该会话")
 					continue
@@ -95,11 +114,24 @@ func exportBatch(manifestPath string) (batchResult, error) {
 				}
 				out := w
 				if archive != nil {
-					if dates.active() && s.Agent == "cindy" {
+					if exportByMessage(s, dates) {
 						s.Last = time.Time{}
+						if dates.messageTimes {
+							s.Title = ""
+						}
 					}
 					var err error
-					out, err = archive.Create(zipEntryName(manifest.Name, entry.Folder, batchFilename(i, entry, s)))
+					entryPath := zipEntryName(manifest.Name, entry.Folder, batchFilename(i, entry, s))
+					if len(entry.Groups) > 0 {
+						segments := []string{path.Dir(entryPath)}
+						for _, group := range entry.Groups {
+							if name := safeBatchName(group); name != "" {
+								segments = append(segments, name)
+							}
+						}
+						entryPath = path.Join(append(segments, path.Base(entryPath))...)
+					}
+					out, err = archive.Create(entryPath)
 					if err != nil {
 						return err
 					}
@@ -124,7 +156,7 @@ func exportBatch(manifestPath string) (batchResult, error) {
 			return result, err
 		}
 		for i, entry := range manifest.Entries {
-			s, ok := findBatchSession(entry.Key)
+			s, ok := find(entry.Key)
 			if !ok {
 				result.skip(entry, "找不到该会话")
 				continue
@@ -141,7 +173,12 @@ func exportBatch(manifestPath string) (batchResult, error) {
 				result.skip(entry, err.Error())
 				continue
 			}
-			if err := writeAtomic(filepath.Join(dir, batchFilename(i, entry, s)), func(w io.Writer) error {
+			filenameSession := s
+			if exportByMessage(s, dates) {
+				filenameSession.Title = ""
+				filenameSession.Last = time.Time{}
+			}
+			if err := writeAtomic(filepath.Join(dir, batchFilename(i, entry, filenameSession)), func(w io.Writer) error {
 				return writeMarkdown(w, s, manifest.Clean, dates)
 			}); err != nil {
 				result.skipWrite(entry, err)
@@ -181,6 +218,12 @@ func findBatchSession(key string) (sessions.Session, bool) {
 	if !ok {
 		return sessions.Session{}, false
 	}
+	if agent == "cindy" {
+		_, native := cindyRecords()
+		if item, ok := native[id]; ok {
+			return item.Session, true
+		}
+	}
 	return sessions.Find(agent, id)
 }
 
@@ -190,10 +233,10 @@ func batchFilename(n int, entry batchEntry, s sessions.Session) string {
 	if !s.Last.IsZero() {
 		prefix += "-" + s.Last.Local().Format("20060102")
 	}
-	if name == "" || name == s.ID {
-		return prefix + "-" + s.ID + ".md"
+	id := safeBatchName(s.ID)
+	if name == "" || name == id {
+		return prefix + "-" + id + ".md"
 	}
-	id := s.ID
 	if len(id) > 8 {
 		id = id[:8]
 	}
@@ -215,7 +258,7 @@ func batchStem(entry batchEntry, s sessions.Session) string {
 		name = ""
 	}
 	if name == "" {
-		name = s.ID
+		name = safeBatchName(s.ID)
 	}
 	if runes := []rune(name); len(runes) > 40 {
 		name = string(runes[:40])

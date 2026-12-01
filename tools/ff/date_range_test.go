@@ -173,8 +173,12 @@ func TestCleanPreviewStartsAtLatestAndPagesBack(t *testing.T) {
 	parent := ""
 	for i := 1; i <= 205; i++ {
 		id := fmt.Sprint(i)
+		reply := id
+		if i == 205 {
+			reply = strings.Repeat("字", previewPartSize+1)
+		}
 		fmt.Fprintf(&log, `{"type":"message","id":%q,"parentId":%q,"message":{"role":"assistant","content":[{"type":"thinking","thinking":%q},{"type":"text","text":%q}]}}`+"\n",
-			id, parent, strings.Repeat("a", 2500), id)
+			id, parent, strings.Repeat("a", 2500), reply)
 		parent = id
 	}
 	if err := os.WriteFile(f, []byte(log.String()), 0600); err != nil {
@@ -184,11 +188,14 @@ func TestCleanPreviewStartsAtLatestAndPagesBack(t *testing.T) {
 	for _, test := range []struct {
 		cursor, before int
 		first, last    string
-	}{{0, 105, "106", "205"}, {105, 5, "6", "105"}, {5, 0, "1", "5"}} {
+	}{{0, 105, "106", strings.Repeat("字", previewPartSize)}, {105, 5, "6", "105"}, {5, 0, "1", "5"}} {
 		page, err := readPreview(s, true, dateRange{}, test.cursor)
 		if err != nil || page.Before != test.before || len(page.Parts) == 0 ||
 			page.Parts[0].Text != test.first || page.Parts[len(page.Parts)-1].Text != test.last {
 			t.Fatalf("readPreview before=%d returned %d parts / cursor %d, %v", test.cursor, len(page.Parts), page.Before, err)
+		}
+		if test.cursor == 0 && page.Parts[len(page.Parts)-1].Cut != 1 {
+			t.Fatal("expected one clipped Unicode character")
 		}
 	}
 }

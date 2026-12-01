@@ -206,8 +206,8 @@ header {
 .show-heat #fileHeader > :not(.bar),
 .show-sessions .bar #status,
 .show-heat .bar #status,
-.show-sessions .bar > .btn,
-.show-heat .bar > .btn,
+.show-sessions .bar > .btn:not(.app-about),
+.show-heat .bar > .btn:not(.app-about),
 .show-sessions #formatNav,
 .show-heat #formatNav,
 .show-sessions #selBar,
@@ -231,6 +231,79 @@ header {
 }
 
 .session-controls { display: grid; gap: var(--sp-2); }
+#sessionPage:has(#quickExport:not(.hide)) { overflow: auto; }
+.session-quick {
+  align-self: flex-start;
+  display: grid;
+  gap: var(--sp-3);
+  width: min(100%, 900px);
+  margin-block: var(--sp-2);
+  padding: var(--sp-4);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.session-quick h2, .session-quick p { margin: 0; }
+.session-quick h2 { font-size: var(--fs-title, 17px); }
+.session-quick .session-date-fields label { display: grid; gap: var(--sp-1); }
+.session-quick .session-date-fields { align-items: end; }
+.quick-agents {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr));
+  gap: var(--sp-2);
+}
+.quick-agent-card, .quick-project-option {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  min-width: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--tx);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.quick-agent-card:hover, .quick-project-option:hover { border-color: var(--accent); }
+.quick-agent-card[aria-pressed="true"], .quick-project-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.quick-project-picker {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--sp-2);
+}
+.quick-project-picker input { width: 100%; min-width: 0; }
+.quick-project-results {
+  min-width: 0;
+  max-height: min(38vh, 340px);
+  overflow: auto;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2);
+}
+.quick-project-parent {
+  padding: var(--sp-2);
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.quick-project-items { display: grid; gap: 4px; padding: 0 2px var(--sp-2); }
+.quick-project-option { justify-content: space-between; flex-wrap: wrap; }
+.quick-project-option strong { overflow-wrap: anywhere; }
+.quick-project-option time { font-size: .85em; color: var(--dim); }
+#quickProjectPath { overflow-wrap: anywhere; margin-top: var(--sp-2); }
+#quickProjectPath:empty { display: none; }
+@media (max-width: 760px) {
+  .quick-project-picker { grid-template-columns: minmax(0, 1fr); }
+}
 .session-choice, .session-filters, .session-date-fields, .session-date-actions, .session-status, .session-detail-actions {
   display: flex;
   align-items: center;
@@ -1039,6 +1112,13 @@ footer {
 .preset-dialog, .session-dialog { color: var(--tx); }
 .preset-dialog::backdrop, .session-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .session-dialog { width: min(480px, 92vw); }
+.about-dialog { width: min(690px, 92vw); max-height: 88vh; overflow: auto; }
+.about-dialog > * + * { margin-top: var(--sp-3); }
+.about-dialog h3 { margin: 0 0 var(--sp-2); font-size: 1rem; }
+.about-commands { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0; }
+.about-commands > div { display: grid; grid-template-columns: minmax(160px, 1fr) 2fr; align-items: baseline; gap: var(--sp-2); }
+.about-commands dd { margin: 0; }
+.about-dialog pre { margin: var(--sp-2) 0; padding: var(--sp-2); background: var(--panel); border: 1px solid var(--line2); border-radius: var(--r-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-dialog .session-date-fields label { display: grid; margin: var(--sp-3) 0 0; }
 .session-dialog .session-date-fields + p { margin-top: var(--sp-2); }
 .session-dialog .session-clean { display: flex; }

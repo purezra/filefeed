@@ -11,7 +11,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:           "FileFeed · 新增文件看板",
+			Title:           "FileFeed",
 			TitleBarStyle:   mygo.TitleBarHidden,
 			TitleBarHeight:  40,
 			Width:           1280,

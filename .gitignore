@@ -12,3 +12,5 @@ mygo_windows_*.syso
 /ui*.png
 /v[0-9]*.png
 /FileFeedGo_*.exe
+/assets/portable-ff.exe*
+/assets/portable-mediainfo.dll

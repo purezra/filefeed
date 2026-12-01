@@ -52,6 +52,17 @@ export interface AgentPart {
   cut: number;
 }
 
+export interface AgentProject {
+  name: string;
+  folder: string;
+  updated: string;
+}
+
+export interface AgentQuickIndex {
+  agents: Record<string, number>;
+  projects: AgentProject[];
+}
+
 export interface AgentSession {
   key: string;
   agent: string;
@@ -74,6 +85,8 @@ export interface AgentSession {
   channel?: string;
   topicId?: string;
   topic?: string;
+  project?: string;
+  scheduled?: boolean;
 }
 
 export interface AgentTranscript {
@@ -195,6 +208,12 @@ export interface SearchResult {
   mediaSkipped: number;
 }
 
+export interface SessionSkillInstall {
+  path: string;
+  installed: number;
+  errors: string[];
+}
+
 /** TypeGroup 是按扩展名分好的一组结果。 */
 export interface TypeGroup {
   type: string;
@@ -218,8 +237,10 @@ export const Service = {
   agentCalendar: bind<[string], AgentCalendar>("Service.AgentCalendar", (month: string) => [month]),
   agentDateSessions: bind<[string, AgentDateRange], AgentDateMatches>("Service.AgentDateSessions", (agent: string, dates: AgentDateRange) => [agent, dates]),
   agentHeatmap: bind<[string, string], Heatmap>("Service.AgentHeatmap", (from: string, to: string) => [from, to]),
+  agentQuickIndex: bind<[], AgentQuickIndex>("Service.AgentQuickIndex", () => []),
   agentSessions: bind<[], AgentSession[]>("Service.AgentSessions", () => []),
   agentTranscript: bind<[string, boolean, AgentDateRange, number], AgentTranscript>("Service.AgentTranscript", (key: string, clean: boolean, dates: AgentDateRange, before: number) => [key, clean, dates, before]),
+  cachedAgentSessions: bind<[], AgentSession[]>("Service.CachedAgentSessions", () => []),
   /** Config 返回当前配置（文件不存在时返回默认值）。 */
   config: bind<[], Config>("Service.Config", () => []),
   /**
@@ -234,6 +255,9 @@ export const Service = {
   deleteFiles: bind<[string[]], string>("Service.DeleteFiles", (paths: string[]) => [paths]),
   exportAgentSession: bind<[string, string, boolean, AgentDateRange], string>("Service.ExportAgentSession", (key: string, agent: string, clean: boolean, dates: AgentDateRange) => [key, agent, clean, dates]),
   exportAgentSessions: bind<[string, AgentExportItem[], boolean, string, AgentDateRange], AgentBatch>("Service.ExportAgentSessions", (group: string, items: AgentExportItem[], clean: boolean, format: string, dates: AgentDateRange) => [group, items, clean, format, dates]),
+  exportCleanZip: bind<[string, string, string, AgentDateRange], AgentBatch>("Service.ExportCleanZip", (project: string, label: string, agent: string, dates: AgentDateRange) => [project, label, agent, dates]),
+  installSessionCLI: bind<[], string>("Service.InstallSessionCLI", () => []),
+  installSessionSkill: bind<[], SessionSkillInstall>("Service.InstallSessionSkill", () => []),
   /**
    * Open 用系统默认程序打开文件，返回错误信息（空串表示成功）。
    * 注意：不能给 GUI 子进程设 HideWindow，否则打开的程序窗口会是隐藏的。

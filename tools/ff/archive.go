@@ -129,7 +129,7 @@ func addMarkdown(archive *zip.Writer, dir string, n int, s sessions.Session, ent
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if err := sessions.WriteMarkdown(f, s, entry.Agent); err != nil {
+	if err := writeMarkdown(f, s, false, dateRange{}); err != nil {
 		entry.Error = err.Error()
 		return nil
 	}
@@ -149,13 +149,23 @@ func addMarkdown(archive *zip.Writer, dir string, n int, s sessions.Session, ent
 }
 
 func writeMarkdown(w io.Writer, s sessions.Session, clean bool, dates dateRange) error {
-	if !dates.active() || s.Agent != "cindy" {
+	if !exportByMessage(s, dates) {
 		if dates.active() && !dates.includes(s.Start) {
 			return errNoDatedContent
 		}
 		if clean {
 			return writeCleanMarkdown(w, s, func(each func(sessions.Part) bool) error {
-				return sessions.FileFeedParts(s, each)
+				return sessionParts(s, func(part sessions.Part) bool {
+					if s.Agent == "cindy" && part.Role == "user" && part.Kind == "text" {
+						part.Text = cleanDatedCindyQuestion(part.Text)
+					}
+					return each(part)
+				})
+			})
+		}
+		if isCindyStore(s) {
+			return sessions.FileFeedWriteMarkdown(w, s, rowAgent(s), func(each func(sessions.Part) bool) error {
+				return sessionParts(s, each)
 			})
 		}
 		return sessions.WriteMarkdown(w, s, rowAgent(s))
@@ -163,13 +173,19 @@ func writeMarkdown(w io.Writer, s sessions.Session, clean bool, dates dateRange)
 	var parts []sessions.Part
 	hasContent := false
 	s.Start, s.Last = time.Time{}, time.Time{}
+	if clean {
+		s.Title = ""
+	}
 	if err := dates.parts(s, func(at time.Time, part sessions.Part) bool {
-		if clean && part.Role == "user" && part.Kind == "text" {
+		if clean && s.Agent == "cindy" && part.Role == "user" && part.Kind == "text" {
 			part.Text = cleanDatedCindyQuestion(part.Text)
 		}
 		parts = append(parts, part)
 		if clean && cleanMarkdownText(part) == "" {
 			return true
+		}
+		if clean && s.Title == "" && part.Role == "user" {
+			s.Title = part.Text
 		}
 		hasContent = true
 		if s.Start.IsZero() || at.Before(s.Start) {

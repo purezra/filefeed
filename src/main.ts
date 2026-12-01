@@ -57,6 +57,7 @@ const presetDialog = document.querySelector<HTMLDialogElement>("#modalPresets")!
 let searchPending = false;
 let renderedQuery = "";
 let renderedGroups = "";
+let lastSearchAt = 0;
 let refreshTimer: number | undefined;
 let quickDraft: Record<string, string[]> = {};
 let activePreset: { identity: string; filters: string } | null = null;
@@ -306,6 +307,7 @@ async function runSearch(showValidation = true) {
       renderedQuery = queryKey;
       renderedGroups = groupKey;
     }
+    lastSearchAt = Date.now();
     setStatus(`命中 ${res.total} 条 · ${res.elapsedMs} ms`);
     $("#footStat").textContent = `命中 ${res.total} 条 · ${groups.length} 种类型 · 用时 ${res.elapsedMs} ms` +
       (res.mediaSkipped ? ` · ${res.mediaSkipped} 个文件缺少筛选所需属性` : "");
@@ -445,6 +447,23 @@ function renderCard(g: TypeGroup, index: number) {
   list.setAttribute("role", "group");
   list.setAttribute("aria-label", format + " 文件列表");
 
+  let rendered = 0;
+  let queued = false;
+  const appendRows = (end: number) => {
+    const fragment = document.createDocumentFragment();
+    for (; rendered < end; rendered++) fragment.appendChild(renderFileRow(g, g.items[rendered]!, rendered));
+    list.appendChild(fragment);
+  };
+  const continueRows = () => {
+    if (queued || rendered >= g.items.length) return;
+    queued = true;
+    requestIdleCallback(() => {
+      queued = false;
+      if (!card.isConnected || content.hidden) return;
+      appendRows(Math.min(rendered + 64, g.items.length));
+      continueRows();
+    }, { timeout: 100 });
+  };
   const updateFold = () => {
     const folded = foldedTypes.has(g.type);
     fold.textContent = folded ? "展开" : "收起";
@@ -452,6 +471,13 @@ function renderCard(g: TypeGroup, index: number) {
     fold.setAttribute("aria-label", fold.textContent + " " + format + " 格式");
     content.hidden = folded;
     card.classList.toggle("folded", folded);
+    if (!folded) {
+      if (!rendered) {
+        const restoring = (listOffsets.get(g.type) ?? 0) > 0;
+        appendRows(restoring ? g.items.length : Math.min(32, g.items.length));
+      }
+      continueRows();
+    }
   };
   fold.onclick = () => {
     if (!foldedTypes.delete(g.type)) {
@@ -465,7 +491,6 @@ function renderCard(g: TypeGroup, index: number) {
   updateFold();
   head.appendChild(fold);
 
-  g.items.forEach((item, i) => list.appendChild(renderFileRow(g, item, i)));
   content.appendChild(list);
   card.append(head, content);
   return { card, fold };
@@ -479,6 +504,7 @@ function renderFileRow(g: TypeGroup, it: FileItem, idx: number) {
   chk.type = "checkbox";
   chk.setAttribute("aria-label", "选择 " + it.name);
   chk.checked = sel.has(it.path);
+  row.classList.toggle("sel", chk.checked);
   chk.onclick = (e) => {
     e.stopPropagation();
     togglePath(it.path, chk.checked);
@@ -863,6 +889,8 @@ async function addPreset() {
 
 // ------------------------------------------------------------------ 事件
 function bind() {
+  const about = $("#aboutDialog") as HTMLDialogElement;
+  $("#showAbout").onclick = () => about.showModal();
   document.querySelectorAll("#timeMode button").forEach((b) => {
     b.addEventListener("click", () => {
       const m = (b as HTMLElement).dataset.m as "past" | "range";
@@ -978,7 +1006,9 @@ function bind() {
 // ------------------------------------------------------------------ 启动
 async function boot() {
   bind();
-  const openHeatSessions = bindSessions(copyText, () => void runSearch(false));
+  const openHeatSessions = bindSessions(copyText, () => {
+    if (Date.now() - lastSearchAt >= (state.config?.refreshSeconds ?? 0) * 1000) void runSearch(false);
+  });
   bindHeatmap(openHeatSessions);
   const cfg = await Service.config();
   state.config = cfg;
@@ -994,7 +1024,7 @@ async function boot() {
   renderChips();
   renderPresetBar();
   scheduleAutoRefresh(cfg.refreshSeconds);
-  await runSearch();
+  if (!document.body.classList.contains("show-sessions")) await runSearch();
 }
 
 new ResizeObserver(layoutCards).observe(grid);

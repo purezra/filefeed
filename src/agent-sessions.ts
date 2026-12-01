@@ -1,4 +1,4 @@
-import { Service, type AgentSession, type AgentPart, type AgentDateRange } from "./mygo";
+import { Service, type AgentSession, type AgentPart, type AgentDateRange, type AgentQuickIndex } from "./mygo";
 import { agentIcons } from "./agent-icons";
 import cindyIcon from "./cindy.png";
 import ompIcon from "./omp.png";
@@ -71,8 +71,9 @@ const number = new Intl.NumberFormat("zh-CN");
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const dateTime = (value: string) => value && timeFormat.format(new Date(value));
 const groupTitle = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path || "无工作目录";
-const channelRank = (label: string) => label.startsWith("电脑端") ? 0 : label.startsWith("Telegram Bot") ? 1 : label.startsWith("Telegram 群") ? 2 : label.startsWith("Discord") ? 3 : 4;
 const topicKey = (row: AgentSession) => row.topicId || row.topic || "";
+const projectFolder = (row: AgentSession) => row.project || row.folder;
+const folderKey = (folder: string) => folder.replaceAll("\\", "/").replace(/\/$/, "").replace(/^(?:[A-Z]:|\/\/).*$/i, (path) => path.toLowerCase());
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const wholeSession: AgentDateRange = { from: "", to: "" };
 const sessionTitle = (row: AgentSession) =>
@@ -84,8 +85,7 @@ const dateRule = (agent: string) => agent === "cindy"
   : agent === "all" ? "Cindy 按消息日期截取，其他 Agent 按会话创建日期筛选。"
     : "按会话创建日期筛选，匹配的会话保留完整内容。";
 
-function localToday() {
-  const now = new Date();
+function localToday(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
@@ -210,6 +210,25 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   const page = byId("sessionPage");
   const filesButton = byId<HTMLButtonElement>("showFiles");
   const sessionsButton = byId<HTMLButtonElement>("showSessions");
+  const quick = byId<HTMLFormElement>("quickExport");
+  const quickFrom = byId<HTMLInputElement>("quickFrom");
+  const quickTo = byId<HTMLInputElement>("quickTo");
+  const quickSearch = byId<HTMLInputElement>("quickProjectSearch");
+  const quickResults = byId("quickProjectResults");
+  const quickAgents = byId("quickAgents");
+  const quickSubmit = byId<HTMLButtonElement>("quickSubmit");
+  let quickIndex: AgentQuickIndex | undefined;
+  let quickLoading = false;
+  let quickLoadedAt = 0;
+  let quickAgent = "all";
+  let quickProject = "";
+  let bestProject: HTMLButtonElement | undefined;
+  const modes = {
+    date: byId<HTMLButtonElement>("quickDateMode"),
+    project: byId<HTMLButtonElement>("quickProjectMode"),
+    browse: byId<HTMLButtonElement>("sessionBrowseMode"),
+  };
+  let mode: keyof typeof modes = "date";
   const agent = byId<HTMLSelectElement>("sessionAgent");
   const agentLabel = byId("sessionAgentLabel");
   const agentPick = byId<HTMLButtonElement>("sessionAgentPick");
@@ -244,6 +263,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   const detailLevelName = byId("detailLevelName");
   const toggleAll = byId<HTMLButtonElement>("toggleAllSessions");
   const classify = byId<HTMLInputElement>("cindyClassify");
+  const origin = byId<HTMLSelectElement>("sessionOrigin");
+  const order = byId<HTMLSelectElement>("sessionSort");
   const sourceButton = byId<HTMLButtonElement>("showSessionSource");
   const more = byId<HTMLButtonElement>("moreSessions");
   const list = byId("sessionList");
@@ -287,6 +308,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   let heatScope: { project: string; label: string; keys: Set<string> } | undefined;
 
   date.value = fromDate.value = toDate.value = localToday();
+  quickFrom.value = quickTo.value = localToday();
   renderAgentPick();
 
   function setPage(sessions: boolean) {
@@ -399,8 +421,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     item.type = "button";
     item.dataset.key = row.key;
     item.setAttribute("aria-pressed", String(row.key === selected?.key));
-    const timestamp = row.rangeLast || (dateMode ? row.started : row.updated);
-    const summary = [agentName(row.agent), dateTime(timestamp), row.models[0], messageSummary(row)];
+    const timestamp = row.rangeLast || row.updated || row.started;
+    const summary = [agentName(row.agent), row.scheduled && "自动化", row.channel, row.topic, dateTime(timestamp), row.models[0], messageSummary(row)];
     const body = node("span", "", "session-row-body");
     body.append(node("strong", sessionTitle(row)), node("span", summary.filter(Boolean).join(" · "), "muted small"));
     if (agent.value === "all") {
@@ -419,13 +441,20 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     return ((dateMode ? dateRows : rows) ?? []).filter((row) => {
       if (agent.value !== "all" && row.agent !== agent.value) return false;
       if (heatScope && !heatScope.keys.has(row.key)) return false;
-      const haystack = `${sessionTitle(row)}\n${row.title}\n${row.folder}\n${row.channel ?? ""}\n${row.topic ?? ""}\n${row.topicId ?? ""}\n${row.id}\n${agentName(row.agent)}\n${row.models.join(" ")}`.toLowerCase();
+      if (agent.value === "cindy" && origin.value) {
+        if (origin.value === "scheduled" ? !row.scheduled
+            : origin.value === "unknown" ? !row.channel?.includes("未识别")
+              : !row.channel?.startsWith(origin.value)) return false;
+      }
+      if (!words.length) return true;
+      const haystack = `${sessionTitle(row)}\n${row.title}\n${row.folder}\n${row.project ?? ""}\n${row.channel ?? ""}\n${row.topic ?? ""}\n${row.topicId ?? ""}\n${row.scheduled ? "自动化" : ""}\n${row.id}\n${agentName(row.agent)}\n${row.models.join(" ")}`.toLowerCase();
       return words.every((word) => haystack.includes(word));
-    });
+    }).sort((a, b) => timeOrder(stamp(a), stamp(b)));
   }
 
+  const byChannel = () => !heatScope && agent.value === "cindy" && classify.checked;
   function groupKeyFor(row: AgentSession) {
-    return !heatScope && classify.checked && row.channel ? row.channel : row.folder;
+    return byChannel() && row.channel ? row.channel : folderKey(projectFolder(row));
   }
 
   function updateGroupSelection() {
@@ -434,7 +463,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       const active = group.dataset.folder === selectedGroup;
       group.dataset.selected = String(active);
       const button = group.querySelector<HTMLButtonElement>(".session-group-export")!;
-      button.classList.toggle("hide", agent.value !== "all" && !active);
+      button.classList.toggle("hide", !active);
       button.textContent = dated ? "导出该日期" : "导出 ZIP";
       button.title = dated ? "导出该项目在所选日期内、各 Agent 的对话 Markdown" : "将该组匹配的会话导出为 ZIP";
     }
@@ -447,13 +476,14 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   // sessions carry their creation date only, so they belong to that day, which
   // also matches what the dated export accepts for them.
   const stamp = (row: AgentSession) => {
-    for (const value of [row.updated, row.rangeLast, row.started]) {
+    for (const value of [row.rangeLast, row.updated, row.started]) {
       if (!value) continue;
       const at = Date.parse(value);
       if (Number.isFinite(at)) return at;
     }
     return 0;
   };
+  const timeOrder = (a: number, b: number) => order.value === "asc" ? a - b : b - a;
 
   const monthLabel = (month: string) => {
     const [year, value] = month.split("-");
@@ -480,9 +510,10 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       else map.set(row.agent, [row]);
     }
     return [...map].map(([id, items]) => {
-      items.sort((left, right) => stamp(right) - stamp(left));
-      return { agent: id, rows: items, last: stamp(items[0]!) };
-    }).sort((left, right) => right.last - left.last || agentName(left.agent).localeCompare(agentName(right.agent), "zh"));
+      const last = items.reduce((latest, row) => Math.max(latest, stamp(row)), 0);
+      items.sort((left, right) => timeOrder(stamp(left), stamp(right)));
+      return { agent: id, rows: items, last };
+    }).sort((left, right) => timeOrder(left.last, right.last) || agentName(left.agent).localeCompare(agentName(right.agent), "zh"));
   }
 
   function updateCalendarExport() {
@@ -681,6 +712,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   }
 
   function render() {
+    if (mode !== "browse") return;
     clearHeat.classList.toggle("hide", !heatScope);
     if (calendarMode) {
       renderCalendar();
@@ -706,66 +738,63 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     dateForm.classList.toggle("hide", !dateMode);
     byId("sessionDateRule").textContent = dateRule(agent.value);
     byId("sessionFilters").classList.toggle("hide", !picking || (dateMode && !appliedDates));
-    byId("cindyClassifyLabel").classList.toggle("hide", !!heatScope || (agent.value !== "all" && agent.value !== "cindy"));
+    byId("cindyClassifyLabel").classList.toggle("hide", !!heatScope || agent.value !== "cindy");
+    origin.classList.toggle("hide", agent.value !== "cindy");
     byId("sessionDateActions").classList.toggle("hide", !dateMode || !matches.length);
     mergeDates.classList.toggle("hide", agent.value !== "cindy");
     applyDates.disabled = finding;
-    const classifying = !heatScope && classify.checked;
+    const classifying = byChannel();
     const collapsed = new Set(Array.from(list.querySelectorAll<HTMLDetailsElement>(".session-group:not([open])"), (group) => group.dataset.folder));
     const openedTopics = new Set(Array.from(list.querySelectorAll<HTMLDetailsElement>(".session-topic[open]"), (group) => group.dataset.folder));
     const groups = new Map<string, AgentSession[]>();
-    const totals = new Map<string, number>();
+    const latest = new Map<string, number>();
     const matchingTopics = new Map<string, Set<string>>();
     for (const row of matches) {
       const key = groupKeyFor(row);
-      totals.set(key, (totals.get(key) ?? 0) + 1);
+      latest.set(key, Math.max(latest.get(key) ?? 0, stamp(row)));
       if (classifying && row.channel?.startsWith("Telegram 群") && topicKey(row)) {
         if (!matchingTopics.has(key)) matchingTopics.set(key, new Set());
         matchingTopics.get(key)!.add(topicKey(row));
       }
-    }
-    for (const row of matches.slice(0, limit)) {
-      const key = groupKeyFor(row);
       const group = groups.get(key);
       if (group) group.push(row);
       else groups.set(key, [row]);
     }
-    const ordered = [...groups];
-    if (classifying) {
-      ordered.sort((a, b) => {
-        const left = a[1][0]?.channel, right = b[1][0]?.channel;
-        if (left && right) return channelRank(left) - channelRank(right) || left.localeCompare(right, "zh");
-        return left ? -1 : right ? 1 : 0;
-      });
-    }
+    const ordered = [...groups].sort(([a], [b]) => timeOrder(latest.get(a)!, latest.get(b)!) || a.localeCompare(b, "zh"));
     list.replaceChildren();
-    for (const [groupKey, group] of ordered) {
+    let remaining = limit;
+    let shown = 0;
+    for (const [groupKey, items] of ordered) {
+      if (!classifying && !remaining) break;
+      const group = items.slice(0, classifying ? limit : remaining);
+      if (!classifying) remaining -= group.length;
+      shown += group.length;
       const panel = node("details", "", "session-group");
       panel.dataset.folder = groupKey;
       panel.open = !!heatScope || !collapsed.has(groupKey);
       const heading = node("summary", "", "session-group-title");
       const main = node("span", "", "session-group-main");
       const byChannel = classifying && !!group[0]?.channel;
+      const folder = projectFolder(group[0]!);
       const folders = new Set(group.map((row) => row.folder));
-      main.append(node("strong", byChannel ? groupKey : groupTitle(groupKey)));
-      main.append(node("span", byChannel ? (folders.size === 1 ? group[0]!.folder : `${number.format(folders.size)} 个目录`) : groupKey, "muted small"));
+      main.append(node("strong", byChannel ? groupKey : groupTitle(folder)));
+      main.append(node("span", byChannel ? (folders.size === 1 ? group[0]!.folder : `${number.format(folders.size)} 个目录`) : folder, "muted small"));
       const download = node("button", "导出 ZIP", "btn tiny ghost session-group-export hide");
       download.type = "button";
       download.disabled = exporting;
       download.title = "将该组匹配的会话导出为 ZIP";
-      download.setAttribute("aria-label", `导出 ${byChannel ? groupKey : groupTitle(groupKey)} 为 ZIP`);
+      download.setAttribute("aria-label", `导出 ${byChannel ? groupKey : groupTitle(folder)} 为 ZIP`);
       download.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        const items = filteredRows().filter((row) => groupKeyFor(row) === groupKey);
-        openExport(items, byChannel ? groupKey : groupTitle(groupKey), "zip");
+        openExport(items, byChannel ? groupKey : groupTitle(folder), "zip");
       };
       heading.addEventListener("click", () => {
         select();
         selectedGroup = groupKey;
         updateGroupSelection();
       });
-      const sessions = number.format(totals.get(groupKey) ?? group.length);
+      const sessions = number.format(items.length);
       const topicsFound = matchingTopics.get(groupKey);
       const allTopics = topicsFound && new Set((rows ?? []).filter((row) => row.channel === groupKey).map(topicKey).filter(Boolean));
       const topicCount = allTopics && topicsFound
@@ -785,8 +814,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
         if (items) items.push(row);
         else topics.set(topic, [row]);
       }
-      if (hasTopics) {
-        for (const [topic, items] of [...topics].sort((a, b) => Number(!a[0]) - Number(!b[0]))) {
+      if (hasTopics && byChannel) {
+        for (const [topic, items] of topics) {
           const key = `${groupKey}\u0000${topic}`;
           const topicPanel = node("details", "", "session-topic");
           topicPanel.dataset.folder = key;
@@ -802,10 +831,10 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       }
       list.append(panel);
     }
-    more.classList.toggle("hide", matches.length <= limit);
+    more.classList.toggle("hide", matches.length <= shown);
     const skipped = dateMode && dateSkipped ? ` · ${number.format(dateSkipped)} 个会话读取失败` : "";
     count.textContent = (dateMode ? appliedDates : rows && picking)
-      ? `显示 ${number.format(Math.min(limit, matches.length))} / ${number.format(matches.length)} 个会话${skipped}` : "";
+      ? `显示 ${number.format(shown)} / ${number.format(matches.length)} 个会话${skipped}` : "";
     if (heatScope) count.textContent = `${heatScope.project} · ${heatScope.label} · ${count.textContent}`;
     if (!matches.length) {
       const empty = listError || (!rows ? "正在查找本地会话…"
@@ -834,6 +863,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
 
   function setExporting(value: boolean) {
     exporting = value;
+    updateQuickSubmit();
     mergeDates.disabled = zipDates.disabled = value;
     exportButton.disabled = value || !selected?.readable;
     updateCalendarExport();
@@ -976,6 +1006,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
 
   function pickAgent(value: string) {
     heatScope = undefined;
+    origin.value = "";
     renderAgentPick();
     if (!value) dateMode = false;
     search.value = "";
@@ -985,6 +1016,20 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     if (again && (fromDate.value || toDate.value)) void findDates();
   }
 
+  function applyRows(current: AgentSession[]) {
+    rows = current;
+    const counts = new Map<string, number>();
+    for (const row of current) counts.set(row.agent, (counts.get(row.agent) ?? 0) + 1);
+    const previous = agent.value;
+    agent.replaceChildren(new Option(`全部 Agent · ${number.format(current.length)}`, "all"));
+    for (const [key, total] of [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+      agent.add(new Option(`${agentName(key)} · ${number.format(total)}`, key));
+    }
+    agent.value = counts.has(previous) ? previous : "all";
+    renderAgentPick();
+    render();
+  }
+
   async function refresh() {
     if (refreshButton.disabled) return;
     refreshButton.disabled = true;
@@ -992,29 +1037,24 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     listError = "";
     if (!rows) render();
     try {
-      rows = await Service.agentSessions();
-      const counts = new Map<string, number>();
-      for (const row of rows) counts.set(row.agent, (counts.get(row.agent) ?? 0) + 1);
-      const previous = agent.value;
-      agent.replaceChildren(new Option("选择 Agent", ""), new Option(`全部 Agent · ${number.format(rows.length)}`, "all"));
-      for (const [key, total] of [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
-        agent.add(new Option(`${agentName(key)} · ${number.format(total)}`, key));
+      if (!rows) {
+        try {
+          const cached = await Service.cachedAgentSessions();
+          if (cached?.length) applyRows(cached);
+        } catch {
+          // A fresh scan can still populate the list if the cache is unavailable.
+        }
       }
-      agent.value = previous === "all" || counts.has(previous) ? previous : "";
-      renderAgentPick();
-      if (!agent.value) {
-        dateMode = false;
-        if (!calendarMode) resetDateResults();
-      }
-      render();
+      const current = await Service.agentSessions();
+      applyRows(current ?? []);
       if (calendarMode) await loadCalendar(calendarMonth);
       else if (dateMode && appliedDates) await findDates();
-      else if (selected) select(rows.find((row) => row.key === selected?.key));
+      else if (selected) select(current?.find((row) => row.key === selected?.key));
       else if (heatScope) select(filteredRows().find((row) => row.readable), true);
     } catch (error) {
       listError = message(error);
       render();
-      if (rows?.length) feedback.textContent = listError;
+      feedback.textContent = listError;
     } finally {
       refreshButton.disabled = false;
     }
@@ -1026,9 +1066,239 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     list.parentElement!.scrollTop = 0;
   }
 
+  function updateQuickSubmit() {
+    quickSubmit.disabled = exporting || (mode === "project" && !quickProject);
+    byId("quickProjectPath").textContent = quickProject;
+    byId("quickExportScope").textContent = `${quickAgent === "all" ? "全部 Agent" : agentName(quickAgent)} · 纯净 Markdown`;
+  }
+
+  function updateProjects() {
+    const words = quickSearch.value.trim().toLowerCase().replaceAll("\\", "/").split(/\s+/).filter(Boolean);
+    const scored = (quickIndex?.projects ?? []).flatMap((project) => {
+      const name = project.name.toLowerCase();
+      const path = project.folder.toLowerCase().replaceAll("\\", "/");
+      let score = 0;
+      for (const word of words) {
+        if (name === word) score += 5;
+        else if (name.startsWith(word)) score += 4;
+        else if (name.includes(word)) score += 3;
+        else if (path.includes(word)) score += 2;
+        else {
+          let matched = 0;
+          for (const char of name) if (char === word[matched]) matched++;
+          if (matched !== word.length) return [];
+          score++;
+        }
+      }
+      return [{ project, score, time: Date.parse(project.updated) || 0 }];
+    }).sort((a, b) => b.score - a.score || b.time - a.time);
+    if (quickIndex && !scored.some(({ project }) => project.folder === quickProject)) quickProject = "";
+    if (words.length && scored.length === 1) quickProject = scored[0]!.project.folder;
+    const groups = new Map<string, { panel: HTMLDetailsElement; list: HTMLDivElement }>();
+    const content = document.createDocumentFragment();
+    bestProject = undefined;
+    for (const { project } of scored) {
+      const clean = project.folder.replace(/[\\/]+$/, "");
+      const at = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+      const parent = at === 0 ? "/" : at > 0 ? clean.slice(0, at) : clean;
+      const key = folderKey(parent);
+      let group = groups.get(key);
+      if (!group) {
+        const panel = node("details", "", "quick-project-group");
+        const summary = node("summary", parent, "quick-project-parent");
+        summary.title = parent;
+        const list = node("div", "", "quick-project-items");
+        panel.open = Boolean(words.length || groups.size === 0);
+        panel.append(summary, list);
+        groups.set(key, group = { panel, list });
+        content.append(panel);
+      }
+      const button = node("button", "", "quick-project-option");
+      button.type = "button";
+      button.title = project.folder;
+      button.setAttribute("aria-pressed", String(quickProject === project.folder));
+      const updated = node("time", project.updated ? dateTime(project.updated) : "时间未知");
+      if (project.updated) updated.dateTime = project.updated;
+      updated.title = "最后活跃时间";
+      button.append(node("strong", project.name), updated);
+      if (quickProject === project.folder) group.panel.open = true;
+      button.onclick = () => {
+        quickResults.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        button.setAttribute("aria-pressed", "true");
+        quickProject = project.folder;
+        updateQuickSubmit();
+      };
+      bestProject ??= button;
+      group.list.append(button);
+    }
+    if (!scored.length) content.append(node("p", quickLoading ? "正在查找项目…" : "没有匹配的项目", "small muted"));
+    quickResults.replaceChildren(content);
+    updateQuickSubmit();
+  }
+
+  function renderQuickAgents() {
+    const all = Object.entries(quickIndex?.agents ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    if (quickIndex && quickAgent !== "all" && !Object.hasOwn(quickIndex.agents, quickAgent)) quickAgent = "all";
+    quickAgents.replaceChildren(...["all", ...all.map(([id]) => id)].map((id) => {
+      const button = node("button", "", "quick-agent-card");
+      button.type = "button";
+      button.dataset.agent = id;
+      button.setAttribute("aria-pressed", String(quickAgent === id));
+      button.append(agentLogo(id), node("span", id === "all" ? "全部 Agent" : agentName(id)));
+      button.onclick = () => {
+        quickAgents.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        button.setAttribute("aria-pressed", "true");
+        quickAgent = id;
+        updateQuickSubmit();
+      };
+      return button;
+    }));
+  }
+
+  function warmBrowse() {
+    if (rows || refreshButton.disabled) return;
+    requestIdleCallback(() => {
+      if (mode === "project" && !rows) void refresh();
+    }, { timeout: 400 });
+  }
+
+  async function loadQuickIndex() {
+    if (quickLoading || Date.now() - quickLoadedAt < 30_000) return;
+    quickLoading = true;
+    if (mode === "project" && !quickIndex) updateProjects();
+    try {
+      quickIndex = await Service.agentQuickIndex();
+      quickLoadedAt = Date.now();
+      renderQuickAgents();
+    } catch (error) {
+      feedback.textContent = message(error);
+    } finally {
+      quickLoading = false;
+      if (mode === "project") {
+        updateProjects();
+        if (quickIndex) warmBrowse();
+      }
+      else updateQuickSubmit();
+    }
+  }
+
+  function setMode(next: typeof mode) {
+    mode = next;
+    for (const [key, button] of Object.entries(modes)) {
+      button.classList.toggle("on", key === next);
+      button.setAttribute("aria-pressed", String(key === next));
+    }
+    const browse = next === "browse";
+    const project = next === "project";
+    quick.classList.toggle("hide", browse);
+    layout.classList.toggle("hide", !browse);
+    byId("sessionBrowseControls").classList.toggle("hide", !browse);
+    count.classList.toggle("hide", !browse);
+    byId("sessionDateActions").classList.toggle("hide", !browse);
+    byId("clearHeatSessions").classList.toggle("hide", !browse || !heatScope);
+    byId("quickDates").classList.toggle("hide", project);
+    byId("quickProjects").classList.toggle("hide", !project);
+    byId("quickTitle").textContent = project ? "导出一个项目的全部对话" : "导出这台电脑上的对话";
+    byId("quickRule").textContent = project ? "包含该目录和子目录中可读取的全部历史。"
+      : "包含起止日。有消息时间的会话按消息截取，其余按会话创建日期导出。";
+    if (project) {
+      updateProjects();
+      if (quickIndex) warmBrowse();
+    }
+    if (browse) render();
+    updateQuickSubmit();
+    if (browse && !rows) void refresh();
+    if (!browse) void loadQuickIndex();
+  }
+
+  for (const next of ["date", "project", "browse"] as const) {
+    modes[next].onclick = () => setMode(next);
+  }
+  quickSearch.oninput = updateProjects;
+  quickSearch.onkeydown = (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    bestProject?.click();
+    bestProject?.focus();
+  };
+  renderQuickAgents();
+  void loadQuickIndex();
+  const setQuickDays = (days: number) => {
+    const first = new Date();
+    first.setDate(first.getDate() - days + 1);
+    quickFrom.value = localToday(first);
+    quickTo.value = localToday();
+    quickFrom.setCustomValidity("");
+    quickTo.setCustomValidity("");
+  };
+  byId("quickToday").onclick = () => setQuickDays(1);
+  byId("quickThreeDays").onclick = () => setQuickDays(3);
+  quick.noValidate = true;
+  quick.onsubmit = async (event) => {
+    event.preventDefault();
+    if (exporting) return;
+    const project = mode === "project" ? quickProject : "";
+    if (mode === "project" && !project) return;
+    const dates = project ? wholeSession : readDates(quickFrom, quickTo, true);
+    if (!dates) return;
+    setExporting(true);
+    clearFeedback();
+    feedback.textContent = "正在准备纯净 ZIP…";
+    try {
+      const label = project ? groupTitle(project) : `Agent 会话 ${dateLabel(dates)}`;
+      const result = await Service.exportCleanZip(project, label, quickAgent, dates);
+      if (!result) return;
+      archivePath = result.path;
+      feedback.textContent = archivePath ? `已导出 ${number.format(result.exported)} 个纯净会话。`
+        : "没有可导出的纯净对话。";
+      if (result.skipped) feedback.textContent += ` ${number.format(result.skipped)} 个会话读取失败或仅有元数据。`;
+      archiveLink.textContent = "查看导出位置";
+      archiveLink.classList.toggle("hide", !archivePath);
+    } catch (error) {
+      feedback.textContent = message(error);
+    } finally {
+      if (feedback.textContent === "正在准备纯净 ZIP…") feedback.textContent = "";
+      setExporting(false);
+    }
+  };
+  const installSkill = byId<HTMLButtonElement>("installSessionSkill");
+  const installCLI = byId<HTMLButtonElement>("installSessionCLI");
+  installCLI.onclick = async () => {
+    installCLI.disabled = true;
+    clearFeedback();
+    try {
+      archivePath = await Service.installSessionCLI();
+      feedback.textContent = "已加入用户 PATH。重开终端后，在项目目录运行 ff-all-1。";
+      archiveLink.textContent = "查看命令位置";
+      archiveLink.classList.remove("hide");
+    } catch (error) {
+      feedback.textContent = message(error);
+    } finally {
+      installCLI.disabled = false;
+    }
+  };
+  installSkill.onclick = async () => {
+    installSkill.disabled = true;
+    clearFeedback();
+    try {
+      const result = await Service.installSessionSkill();
+      archivePath = result.path;
+      feedback.textContent = result.installed
+        ? "已安装 filefeed-sessions。新开 Agent 会话即可查询项目进展。"
+        : "未能安装 filefeed-sessions。";
+      if (result.errors?.length) feedback.textContent += ` ${result.errors.join("；")}`;
+      archiveLink.textContent = "查看 Skill";
+      archiveLink.classList.toggle("hide", !archivePath);
+    } catch (error) {
+      feedback.textContent = message(error);
+    } finally {
+      installSkill.disabled = false;
+    }
+  };
+
   sessionsButton.onclick = () => {
     setPage(true);
-    if (!rows) void refresh();
+    setMode(mode);
   };
   filesButton.onclick = () => {
     if (page.classList.contains("hide") && !document.body.classList.contains("show-heat")) return;
@@ -1082,6 +1352,8 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     else void loadCalendar(month);
   };
   classify.onchange = () => { selectedGroup = undefined; criteriaChanged(); };
+  origin.onchange = () => { selectedGroup = undefined; criteriaChanged(); };
+  order.onchange = criteriaChanged;
   const snapDetail = () => {
     const level = Math.min(3, Math.max(0, Math.round(Number(detailLevel.value))));
     detailLevel.value = String(level);
@@ -1192,7 +1464,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     if (error) feedback.textContent = error;
   };
   document.addEventListener("keydown", (event) => {
-    if (page.classList.contains("hide") || exportDialog.open || archiveDialog.open || !(event.ctrlKey || event.metaKey)) return;
+    if (mode !== "browse" || page.classList.contains("hide") || exportDialog.open || archiveDialog.open || !(event.ctrlKey || event.metaKey)) return;
     if (event.key.toLowerCase() === "f") {
       if (calendarMode) return;
       event.preventDefault();
@@ -1220,6 +1492,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     renderAgentPick();
     resetDateResults();
     heatScope = { project, label, keys: new Set(keys) };
+    setMode("browse");
     criteriaChanged();
     const matches = filteredRows();
     if (matches.length) select(matches.find((row) => row.readable) ?? matches[0], true);

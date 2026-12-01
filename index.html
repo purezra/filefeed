@@ -6,7 +6,7 @@
     <title>FileFeed</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
-  <body>
+  <body class="show-sessions">
     <header id="fileHeader">
       <div class="bar">
         <div class="brand">
@@ -14,12 +14,13 @@
           <span>FileFeed</span>
         </div>
         <nav class="seg app-pages" aria-label="页面">
-          <button id="showFiles" class="on" aria-pressed="true">文件看板</button>
-          <button id="showSessions" aria-pressed="false">Agent 会话</button>
+          <button id="showFiles" aria-pressed="false">文件看板</button>
+          <button id="showSessions" class="on" aria-pressed="true">Agent 会话</button>
           <button id="showHeat" aria-pressed="false">热力图</button>
         </nav>
         <span class="muted small" id="status">就绪</span>
         <div class="grow"></div>
+        <button class="btn ghost app-about" id="showAbout" type="button" aria-haspopup="dialog">关于</button>
         <button class="btn ghost" id="btn-settings">设置</button>
         <button class="btn ghost" id="btn-refresh" title="重新搜索（Ctrl+R）">刷新</button>
         <button class="btn primary" id="btn-search">搜索</button>
@@ -224,8 +225,42 @@
     </main>
     <div id="heatTip" class="heat-tip hide" role="tooltip"></div>
 
-    <main id="sessionPage" class="hide" aria-label="Agent 会话">
-      <div class="session-controls">
+    <main id="sessionPage" aria-label="Agent 会话">
+      <div class="session-choice">
+        <div class="seg session-mode" role="group" aria-label="会话操作">
+          <button id="quickDateMode" class="on" aria-pressed="true">按时间导出</button>
+          <button id="quickProjectMode" aria-pressed="false">按项目导出</button>
+          <button id="sessionBrowseMode" aria-pressed="false">浏览会话</button>
+        </div>
+        <span class="grow"></span>
+        <button id="installSessionCLI" class="btn ghost" type="button">启用终端命令</button>
+        <button id="installSessionSkill" class="btn ghost" type="button">安装 Agent Skill</button>
+      </div>
+      <form id="quickExport" class="session-quick">
+        <h2 id="quickTitle">导出这台电脑上的对话</h2>
+        <div id="quickDates">
+          <div class="session-date-fields">
+            <label class="small muted">开始日期 <input id="quickFrom" class="input" type="date" /></label>
+            <label class="small muted">结束日期 <input id="quickTo" class="input" type="date" /></label>
+            <button id="quickToday" class="btn ghost" type="button">今天</button>
+            <button id="quickThreeDays" class="btn ghost" type="button">最近 3 天</button>
+          </div>
+        </div>
+        <div id="quickProjects" class="hide">
+          <div class="quick-project-picker">
+            <input id="quickProjectSearch" class="input" type="search" aria-label="搜索项目" placeholder="搜索项目名或目录" aria-controls="quickProjectResults" />
+            <div id="quickProjectResults" class="quick-project-results" role="group" aria-label="项目列表"></div>
+          </div>
+          <p id="quickProjectPath" class="small muted"></p>
+        </div>
+        <div id="quickAgents" class="quick-agents" role="group" aria-label="导出 Agent"></div>
+        <p id="quickRule" class="small muted">包含起止日。有消息时间的会话按消息截取，其余按会话创建日期导出。</p>
+        <div class="session-choice">
+          <button id="quickSubmit" class="btn primary" type="submit">导出纯净 ZIP</button>
+          <span id="quickExportScope" class="small muted">全部 Agent · 纯净 Markdown</span>
+        </div>
+      </form>
+      <div id="sessionBrowseControls" class="session-controls hide">
         <div class="session-choice">
           <label for="sessionAgentPick" id="sessionAgentLabel" class="muted small">Agent</label>
           <select id="sessionAgent" class="hide" tabindex="-1" aria-hidden="true"><option value="">选择 Agent</option></select>
@@ -238,7 +273,7 @@
             <div id="sessionAgentMenu" class="agent-menu hide" role="listbox" aria-label="选择 Agent"></div>
           </div>
           <div class="seg session-mode" role="group" aria-label="查找方式">
-            <button id="browseSessions" class="on" aria-pressed="true">浏览会话</button>
+            <button id="browseSessions" class="on" aria-pressed="true">会话列表</button>
             <button id="findSessionsByDate" aria-pressed="false">按日期查找</button>
             <button id="calendarSessions" aria-pressed="false">日历</button>
           </div>
@@ -261,6 +296,19 @@
           <label id="cindyClassifyLabel" class="session-clean small" title="按电脑端、Telegram Bot 和群话题树形归类">
             <input id="cindyClassify" type="checkbox" checked />按渠道分类
           </label>
+          <select id="sessionOrigin" class="input hide" aria-label="Cindy 来源">
+            <option value="">所有来源</option>
+            <option value="scheduled">自动化</option>
+            <option value="电脑端">电脑端</option>
+            <option value="Telegram Bot">Telegram Bot 私聊</option>
+            <option value="Telegram 群">Telegram 群</option>
+            <option value="Discord">Discord</option>
+            <option value="unknown">来源未识别</option>
+          </select>
+          <select id="sessionSort" class="input" aria-label="按时间排序">
+            <option value="desc">最近活跃优先</option>
+            <option value="asc">最早活跃优先</option>
+          </select>
           <button id="toggleAllSessions" class="btn ghost" title="折叠或展开全部分组">全部折叠</button>
         </div>
       </div>
@@ -275,7 +323,7 @@
           <button id="zipDatedSessions" class="btn tiny ghost">导出结果为 ZIP</button>
         </div>
       </div>
-      <div id="sessionLayout" class="session-layout">
+      <div id="sessionLayout" class="session-layout hide">
         <section class="session-browser" aria-label="会话列表">
           <div id="sessionList"></div>
           <button id="moreSessions" class="btn ghost hide">加载更多</button>
@@ -328,6 +376,33 @@
       </div>
     </main>
 
+    <dialog id="aboutDialog" class="sheet session-dialog about-dialog" aria-labelledby="aboutTitle">
+      <div class="preset-dialog-top">
+        <h2 id="aboutTitle">关于 FileFeed</h2>
+        <form method="dialog"><button class="btn ghost">关闭</button></form>
+      </div>
+      <p class="muted small">查看本机新增文件、浏览 Agent 会话，并导出纯净对话。</p>
+      <section>
+        <h3>Agent Skill</h3>
+        <p>在「Agent 会话」点击「安装 Agent Skill」，可在 Claude Code、Codex、OpenCode、Pi、OMP、Grok Build、Hermes Agent 和 Cindy 中使用同一个 <code>filefeed-sessions</code>。安装后可新开会话，询问「用 FileFeed 查这个项目最近 3 天做了什么」。</p>
+      </section>
+      <section>
+        <h3>在项目目录使用终端命令</h3>
+        <p>先在「Agent 会话」点击「启用终端命令」，然后重开终端并进入项目目录。</p>
+        <dl class="about-commands">
+          <div><dt><code>ff-claude-1</code></dt><dd>导出最近 24 小时的 Claude Code 对话。</dd></div>
+          <div><dt><code>ff-all-1</code></dt><dd>导出最近 24 小时的全部 Agent 对话。</dd></div>
+          <div><dt><code>ff-all-1-nocindy</code></dt><dd>导出相同范围，排除 Cindy。</dd></div>
+        </dl>
+        <p>纯净 Markdown 保存在当前目录下的同名文件夹。直接命令支持 1–31 天。任意天数或其他 Agent 可用 <code>ff ff-&lt;agent&gt;-&lt;天数&gt;</code>，例如 <code>ff ff-all-90</code>。</p>
+      </section>
+      <section>
+        <h3>查项目、导出 ZIP</h3>
+        <pre>ff projects --match FileFeedGo
+ff export --project "C:\projects\example" --days 3 --output "D:\project.zip"</pre>
+        <p>可加 <code>--agent claude</code> 限定来源。<code>--days 3</code> 含今天和前两个自然日，也可指定 <code>--from YYYY-MM-DD --to YYYY-MM-DD</code>。指定项目并省略日期时，导出全部历史。</p>
+      </section>
+    </dialog>
     <dialog id="sessionExportDialog" class="sheet session-dialog" aria-labelledby="sessionExportTitle">
       <form id="sessionExportForm">
         <h2 id="sessionExportTitle"></h2>

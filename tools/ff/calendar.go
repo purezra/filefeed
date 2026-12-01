@@ -38,39 +38,55 @@ func listCalendar(month string) (calendarResult, error) {
 	end := first.AddDate(0, 1, 0)
 	result.Month = first.Format("2006-01")
 	names := loadTopicNames()
-	for _, s := range localSessions("all") {
-		entry := row(s, names)
-		if entry.Agent != "cindy" {
+	all := localSessions("all")
+	type scanResult struct {
+		latest map[string]time.Time
+		err    error
+	}
+	scanned := scanSessions(all, func(s sessions.Session) (result scanResult) {
+		if rowAgent(s) != "cindy" || !overlapsDates(s, dateRange{start: first, end: end}) {
+			return result
+		}
+		result.latest = map[string]time.Time{}
+		result.err = scanDialogue(s, func(at time.Time, _ int) {
+			if !at.Before(first) && at.Before(end) {
+				day := at.Local().Format(time.DateOnly)
+				if at.After(result.latest[day]) {
+					result.latest[day] = at
+				}
+			}
+		})
+		return result
+	})
+	var entries []sessionRow
+	var entryDays []string
+	for i, s := range all {
+		if rowAgent(s.Session) != "cindy" {
 			if s.Start.Before(first) || !s.Start.Before(end) {
 				continue
 			}
 			day := s.Start.Local().Format(time.DateOnly)
-			result.Days[day] = append(result.Days[day], entry)
+			entries = append(entries, row(s, names))
+			entryDays = append(entryDays, day)
 			continue
 		}
-		latest := map[string]time.Time{}
-		err := sessions.FileFeedDatedParts(s.Session, func(at time.Time, part sessions.Part) bool {
-			if at.Before(first) || !at.Before(end) || strings.TrimSpace(part.Text) == "" {
-				return true
-			}
-			day := at.Local().Format(time.DateOnly)
-			if at.After(latest[day]) {
-				latest[day] = at
-			}
-			return true
-		})
-		if err != nil {
+		// Earlier rows can teach the topic names of a later match.
+		entry := row(s, names)
+		if scanned[i].err != nil {
 			result.Skipped++
 			continue
 		}
-		for day, at := range latest {
+		for day, at := range scanned[i].latest {
 			matched := entry
 			matched.RangeLast = at.Local().Format(time.RFC3339)
-			result.Days[day] = append(result.Days[day], matched)
+			entries = append(entries, matched)
+			entryDays = append(entryDays, day)
 		}
 	}
-	for _, rows := range result.Days {
-		fillOpenCodeTurns(rows)
+	fillOpenCodeTurns(entries)
+	for i, entry := range entries {
+		day := entryDays[i]
+		result.Days[day] = append(result.Days[day], entry)
 	}
 	return result, nil
 }

@@ -39,6 +39,8 @@ type AgentSession struct {
 	Channel   string   `json:"channel,omitempty"`
 	TopicID   string   `json:"topicId,omitempty"`
 	Topic     string   `json:"topic,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Scheduled bool     `json:"scheduled,omitempty"`
 }
 
 type AgentPart struct {
@@ -93,6 +95,9 @@ type AgentBatch struct {
 }
 
 func (Service) SessionCLI() (string, error) {
+	if len(bundledSessionCLI) != 0 {
+		return cachedPortableSessionCLI()
+	}
 	dir, err := mygo.App.Path(mygo.PathResources)
 	if err != nil {
 		return "", err
@@ -105,7 +110,7 @@ func (Service) SessionCLI() (string, error) {
 			return p, nil
 		}
 	}
-	return "", errors.New("缺少会话读取组件 ff.exe，请使用完整的 FileFeed 安装包")
+	return "", errors.New("缺少会话读取组件，请用 npm run build 重新生成 FileFeedGo 便携版")
 }
 
 func (s Service) sessionCommand(ctx context.Context, result any, args ...string) error {
@@ -137,7 +142,61 @@ func (s Service) sessionCommand(ctx context.Context, result any, args ...string)
 func (s Service) AgentSessions(ctx context.Context) ([]AgentSession, error) {
 	var rows []AgentSession
 	err := s.sessionCommand(ctx, &rows, "list")
+	if err == nil {
+		if data, marshalErr := json.Marshal(rows); marshalErr == nil {
+			_ = writeRuntimeAsset(agentIndexPath(), data)
+		}
+	}
 	return rows, err
+}
+
+func agentIndexPath() string {
+	return filepath.Join(dataDir(), "agent-index-v1.json")
+}
+
+func (Service) CachedAgentSessions() []AgentSession {
+	var rows []AgentSession
+	if data, err := os.ReadFile(agentIndexPath()); err == nil {
+		_ = json.Unmarshal(data, &rows)
+	}
+	return rows
+}
+
+func (s Service) InstallSessionCLI(ctx context.Context) (string, error) {
+	var path string
+	err := s.sessionCommand(ctx, &path, "install-cli")
+	return path, err
+}
+
+type AgentProject struct {
+	Name    string `json:"name"`
+	Folder  string `json:"folder"`
+	Updated string `json:"updated"`
+}
+
+type AgentQuickIndex struct {
+	Agents   map[string]int `json:"agents"`
+	Projects []AgentProject `json:"projects"`
+}
+
+func (s Service) AgentQuickIndex(ctx context.Context) (AgentQuickIndex, error) {
+	var result AgentQuickIndex
+	err := s.sessionCommand(ctx, &result, "quick-index")
+	return result, err
+}
+
+func (s Service) ExportCleanZip(ctx context.Context, project, label, agent string, dates AgentDateRange) (AgentBatch, error) {
+	var result AgentBatch
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent: mygo.CallerWindow(ctx), Title: "导出纯净对话 ZIP",
+		DefaultPath: batchExportFilename(label, time.Now(), "zip"),
+		Filters:     []mygo.FileFilter{{Name: "ZIP", Extensions: []string{"zip"}}},
+	})
+	if err != nil || path == "" {
+		return result, err
+	}
+	err = s.sessionCommand(ctx, &result, "clean-zip", project, agent, dates.From, dates.To, path)
+	return result, err
 }
 
 func (s Service) AgentDateSessions(ctx context.Context, agent string, dates AgentDateRange) (AgentDateMatches, error) {

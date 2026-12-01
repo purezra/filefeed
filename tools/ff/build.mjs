@@ -29,6 +29,22 @@ replace("func piTranscript(path string, add func(bool, Part) bool) error {", `fu
 }
 
 func piTranscriptEntries(path string, add func(piEntry, bool, Part) bool) error {`);
+replace("func piTranscriptEntries(path string, add func(piEntry, bool, Part) bool) error {", `func piTranscriptEntries(path string, add func(piEntry, bool, Part) bool) error {
+	return piTranscriptEntriesWith(path, false, add)
+}
+
+func piTranscriptEntriesWith(path string, dialogue bool, add func(piEntry, bool, Part) bool) error {`);
+replace("if json.Unmarshal(b, &e) != nil || e.ID", `if dialogue && (gjson.GetBytes(b, "type").String() != "message" ||
+		(gjson.GetBytes(b, "message.role").String() != "user" && gjson.GetBytes(b, "message.role").String() != "assistant")) {
+		if !json.Valid(b) { return true }
+		e.Type = gjson.GetBytes(b, "type").String()
+		e.ID = gjson.GetBytes(b, "id").String()
+		e.ParentID = gjson.GetBytes(b, "parentId").String()
+	} else if json.Unmarshal(b, &e) != nil { return true }
+	if e.ID`);
+replace("for _, p := range piParts(branch[i]) {", `parts := piParts
+		if dialogue { parts = fileFeedPiText }
+		for _, p := range parts(branch[i]) {`);
 replace('!bytes.Contains(b, piMessage) && e.Type != "compaction"', 'e.Type != "message" && e.Type != "compaction"');
 replace('var piMessage = []byte(`"type":"message"`)\n\n', '');
 replace('if !add(p.Role != "assistant", p) {', 'if !add(branch[i], p.Role != "assistant", p) {');
@@ -41,10 +57,82 @@ replace('switch s.Agent {\n\tcase "opencode":', `switch s.Agent {
 	case "opencode":`);
 replace('"math"', '"math"\n\t"time"');
 writeFileSync(transcript, source);
+const sessionEngine = new URL("vendor/github.com/yetone/magpie/internal/sessions/sessions.go", import.meta.url);
+const engineSource = readFileSync(sessionEngine, "utf8");
+const pricing = /func pricer\(\) func\(string\) \*catalog\.Price \{[\s\S]*?\n\}/;
+if (!pricing.test(engineSource)) throw new Error("Pinned Magpie pricing entry point changed");
+// FileFeed uses token counts and model names only. Skip provider pricing
+// and its account/plugin loading while assembling local session rows.
+writeFileSync(sessionEngine, engineSource.replace(pricing,
+  "func pricer() func(string) *catalog.Price { return func(string) *catalog.Price { return nil } }"));
+const usageAlias = new URL("vendor/github.com/yetone/magpie/internal/provider/usagealias.go", import.meta.url);
+const aliasSource = readFileSync(usageAlias, "utf8");
+const routingGroups = /func usageGroupNames\(\) map\[string\]string \{[\s\S]*?\n\}/;
+if (!routingGroups.test(aliasSource)) throw new Error("Pinned Magpie routing entry point changed");
+// The local FileFeed engine has no Magpie routing providers. Keep explicit
+// model aliases without loading the provider catalog to discover router groups.
+writeFileSync(usageAlias, aliasSource.replace(routingGroups,
+  "func usageGroupNames() map[string]string { return nil }"));
+// These hooks wire Magpie's gateway, sign-in and provider migration. The
+// session companion only reads agent stores, so it does not register them.
+for (const name of [
+  "codex_http1", "hold", "logins", "migrate", "migrate_antigravity", "migrate_factory",
+  "migrate_kiro", "migrate_mimo", "migrate_qoder", "migrate_side", "migrate_workbuddy",
+  "migrate_zcode", "migrate_zed", "plugins", "zen_bun",
+]) {
+  const path = new URL(`vendor/github.com/yetone/magpie/internal/provider/${name}.go`, import.meta.url);
+  const provider = readFileSync(path, "utf8");
+  if (!provider.includes("func init()")) throw new Error(`Pinned Magpie provider hook changed: ${name}`);
+  writeFileSync(path, provider.replace("func init()", `func fileFeedUnused_${name}()`));
+}
 copyFileSync(
   new URL("magpie_parts.go.txt", import.meta.url),
   new URL("vendor/github.com/yetone/magpie/internal/sessions/filefeed_parts.go", import.meta.url),
 );
+const manage = new URL("vendor/github.com/yetone/magpie/internal/sessions/manage.go", import.meta.url);
+const manageSource = readFileSync(manage, "utf8");
+const afterRefresh = `	pending, done := readFor(mine, all, quick)
+	defer done()
+	identities := map[string]CodexIdentity(nil)`;
+if (!manageSource.includes(afterRefresh)) throw new Error("Pinned Magpie session listing changed");
+writeFileSync(manage, manageSource.replace(afterRefresh, `	pending, done := readFor(mine, all, quick)
+	defer done()
+	return listAgentParsed(agent, mine, groups, pending)
+}
+
+func listAgentParsed(agent string, mine []file, groups map[string][]file, pending map[string]bool) []Managed {
+	identities := map[string]CodexIdentity(nil)`) + `
+// FileFeedList shares one discovery pass and database handles across agents.
+func FileFeedList(agent string) []Managed {
+	alias := provider.UsageAlias()
+	storeMu.RLock()
+	defer storeMu.RUnlock()
+	mu.Lock()
+	defer mu.Unlock()
+	loadCache()
+	defer useDBs()()
+	all := allFiles()
+	if agent == "claude-desktop" {
+		agent = "claude"
+	}
+	if agent != "all" {
+		out := listAgent(agent, all)
+		aliasManaged(out, alias)
+		return out
+	}
+	refresh(all, all)
+	agents := make(map[string][]file)
+	for _, f := range all {
+		agents[f.agent] = append(agents[f.agent], f)
+	}
+	var out []Managed
+	for id, files := range agents {
+		out = append(out, listAgentParsed(id, files, byKey(files, func(*file) bool { return true }), nil)...)
+	}
+	aliasManaged(out, alias)
+	return out
+}
+`);
 const opencodeTranscript = new URL("vendor/github.com/yetone/magpie/internal/sessions/transcript_opencode.go", import.meta.url);
 let opencodeSource = readFileSync(opencodeTranscript, "utf8");
 const opencodeBefore = `		if v, ok := f.m().oc.(ocV2DB); ok {
@@ -65,7 +153,7 @@ const opencodeAfter = `		if v, ok := f.m().oc.(ocV2DB); ok {
 			if err != nil {
 				return err
 			}
-			rows, err := v.db.Query("SELECT id,type,data FROM session_message WHERE session_id=? AND type IN ('user','assistant') ORDER BY seq", s.ID)
+			rows, err := v.db.Query("SELECT id,type,data,time_created FROM session_message WHERE session_id=? AND type IN ('user','assistant') ORDER BY seq", s.ID)
 			if err != nil {
 				return err
 			}
@@ -73,9 +161,12 @@ const opencodeAfter = `		if v, ok := f.m().oc.(ocV2DB); ok {
 			for rows.Next() {
 				var id, role string
 				var raw []byte
-				if err := rows.Scan(&id, &role, &raw); err != nil {
+				var created int64
+				if err := rows.Scan(&id, &role, &raw, &created); err != nil {
 					return err
-				}`;
+				}
+				at = time.UnixMilli(created)
+				if created == 0 { at = s.Start }`;
 if (!opencodeSource.includes(opencodeBefore)) throw new Error("Pinned Magpie OpenCode transcript reader changed");
 opencodeSource = opencodeSource.replace(opencodeBefore, opencodeAfter);
 const opencodePartsBefore = `				for _, p := range m.Content {
@@ -87,7 +178,19 @@ const opencodePartsAfter = `				parts := m.Content
 				for _, p := range parts {
 					if !openCodeTranscriptPart(role, m.Model.ID, p, add) {`;
 if (!opencodeSource.includes(opencodePartsBefore)) throw new Error("Pinned Magpie OpenCode transcript parts changed");
-writeFileSync(opencodeTranscript, opencodeSource.replace(opencodePartsBefore, opencodePartsAfter));
+opencodeSource = opencodeSource.replace(opencodePartsBefore, opencodePartsAfter)
+  .replace('"sort"', '"sort"\n\t"time"')
+  .replace("func openCodeTranscript(s Session, add func(bool, Part) bool) error {", `func openCodeTranscript(s Session, add func(bool, Part) bool) error {
+	return openCodeDatedTranscript(s, func(_ time.Time, input bool, p Part) bool { return add(input, p) })
+}
+
+func openCodeDatedTranscript(s Session, say func(time.Time, bool, Part) bool) error {
+	at := s.Start
+	add := func(input bool, p Part) bool { return say(at, input, p) }`)
+  .replace("for _, m := range messages {", `for _, m := range messages {
+			at = time.UnixMilli(m.Time.Created)
+			if m.Time.Created == 0 { at = s.Start }`);
+writeFileSync(opencodeTranscript, opencodeSource);
 const agy = new URL("vendor/github.com/yetone/magpie/internal/sessions/agy.go", import.meta.url);
 let agySource = readFileSync(agy, "utf8");
 const agyBefore = `func agyFiles() []file { return agyFilesIn(AgyDir(), runtime.GOOS) }`;

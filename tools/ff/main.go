@@ -21,6 +21,10 @@ import (
 const usage = `FileFeed 会话归档
   ff save <agent|all> <YYYYMMDD> [--output <目录>]
   ff ff-cindy-20261122 [--output <目录>]
+  ff projects
+  ff export --output <ZIP> [--project <完整目录>] [--agent <ID>] [--days <天数> | --from <YYYY-MM-DD> --to <YYYY-MM-DD>]
+  ff ff-claude-1 | ff ff-all-1 | ff ff-all-1-nocindy
+  ff install
 默认保存到 %LOCALAPPDATA%\FileFeed\AgentArchives。`
 
 var agentID = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
@@ -39,6 +43,19 @@ func run(args []string) error {
 	}
 	if args[0] == "--filefeed" {
 		return desktop(args[1:])
+	}
+	if args[0] == "install" && len(args) == 1 {
+		path, err := installCLI()
+		if err == nil {
+			fmt.Println(path)
+		}
+		return err
+	}
+	if args[0] == "projects" || args[0] == "export" {
+		return runCleanCommand(args)
+	}
+	if shortcut := projectShortcutPattern.FindStringSubmatch(args[0]); shortcut != nil {
+		return runProjectShortcut(shortcut, args[1:])
 	}
 	if shortcut := strings.TrimPrefix(args[0], "ff-"); shortcut != args[0] {
 		if separator := strings.LastIndexByte(shortcut, '-'); separator > 0 {
@@ -134,6 +151,8 @@ type sessionRow struct {
 	Channel   string   `json:"channel,omitempty"`
 	TopicID   string   `json:"topicId,omitempty"`
 	Topic     string   `json:"topic,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Scheduled bool     `json:"scheduled,omitempty"`
 }
 
 func row(s sessions.Managed, names map[string]string) sessionRow {
@@ -155,8 +174,9 @@ func row(s sessions.Managed, names map[string]string) sessionRow {
 		Input: s.Input, Output: s.Output, Cache: s.CacheRead + s.CacheWrite, Readable: s.Transcript,
 	}
 	if out.Agent == "cindy" && s.Path != "" {
-		label := cindyChannelFile(s.Cwd, s.Path, names)
+		label, record := cindyOrigin(s.Session, names)
 		out.Channel, out.TopicID, out.Topic = label.Channel, label.TopicID, label.Topic
+		out.Project, out.Scheduled = record.project, record.scheduled
 	}
 	return out
 }
@@ -164,17 +184,27 @@ func row(s sessions.Managed, names map[string]string) sessionRow {
 func localSessions(agent string) []sessions.Managed {
 	defer sessions.ShareListing()()
 	var rows []sessions.Managed
-	for _, source := range sessions.Agents() {
-		if agent != "all" && source.Agent != agent && !(agent == "claude-desktop" && source.Agent == "claude") {
-			continue
-		}
-		for _, s := range sessions.ListAgent(source.Agent) {
-			if agent == "all" || agent == rowAgent(s.Session) {
-				rows = append(rows, s)
-			}
+	if agent == "all" || agent == "cindy" {
+		_, native := cindyRecords()
+		for _, s := range native {
+			rows = append(rows, s.Managed)
 		}
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Last.After(rows[j].Last) })
+	byPath, _ := cindyRecords()
+	for _, s := range sessions.FileFeedList(agent) {
+		if _, duplicate := byPath[sessions.SessionRef(s.Session)]; duplicate {
+			continue
+		}
+		if agent == "all" || agent == rowAgent(s.Session) {
+			rows = append(rows, s)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Last.Equal(rows[j].Last) {
+			return sessions.SessionRef(rows[i].Session) < sessions.SessionRef(rows[j].Session)
+		}
+		return rows[i].Last.After(rows[j].Last)
+	})
 	return rows
 }
 
@@ -196,6 +226,20 @@ func desktop(args []string) error {
 	defer sessions.OneListing()()
 	encode := json.NewEncoder(os.Stdout).Encode
 	switch {
+	case args[0] == "install-cli" && len(args) == 1:
+		path, err := installCLI()
+		if err != nil {
+			return err
+		}
+		return encode(path)
+	case args[0] == "clean-zip" && len(args) == 6:
+		result, err := exportScope(args[1], args[2], args[3], args[4], args[5])
+		if err != nil {
+			return err
+		}
+		return encode(result)
+	case args[0] == "quick-index" && len(args) == 1:
+		return encode(collectQuickIndex(localSessions("all"), ""))
 	case args[0] == "list" && len(args) == 1:
 		all := localSessions("all")
 		rows := make([]sessionRow, 0, len(all))
@@ -204,6 +248,7 @@ func desktop(args []string) error {
 			rows = append(rows, row(s, names))
 		}
 		fillOpenCodeTurns(rows)
+		savePreviewSources(all)
 		return encode(rows)
 	case args[0] == "list-range" && len(args) == 4:
 		if !agentID.MatchString(args[1]) {
@@ -236,10 +281,6 @@ func desktop(args []string) error {
 		}
 		return encode(result)
 	case args[0] == "read" && len(args) == 6:
-		s, ok := findBatchSession(args[1])
-		if !ok {
-			return errors.New("找不到该会话，请刷新列表")
-		}
 		dates, err := parseDateRange(args[3], args[4])
 		if err != nil {
 			return err
@@ -247,6 +288,16 @@ func desktop(args []string) error {
 		before, err := strconv.Atoi(args[5])
 		if err != nil || before < 0 {
 			return errors.New("无效的预览位置")
+		}
+		if s, ok := previewSourceFor(args[1]); ok {
+			preview, err := readPreview(s, args[2] == "clean", dates, before)
+			if err == nil && len(preview.Parts) > 0 {
+				return encode(preview)
+			}
+		}
+		s, ok := findBatchSession(args[1])
+		if !ok {
+			return errors.New("找不到该会话，请刷新列表")
 		}
 		preview, err := readPreview(s, args[2] == "clean", dates, before)
 		if err != nil {
