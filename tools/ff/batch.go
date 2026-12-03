@@ -17,10 +17,11 @@ import (
 )
 
 type batchEntry struct {
-	Key    string   `json:"key"`
-	Name   string   `json:"name"`
-	Folder string   `json:"folder"`
-	Groups []string `json:"-"`
+	Key        string   `json:"key"`
+	Name       string   `json:"name"`
+	Folder     string   `json:"folder"`
+	Groups     []string `json:"-"`
+	FilePrefix string   `json:"-"`
 }
 
 type batchManifest struct {
@@ -230,6 +231,9 @@ func findBatchSession(key string) (sessions.Session, bool) {
 func batchFilename(n int, entry batchEntry, s sessions.Session) string {
 	name := batchStem(entry, s)
 	prefix := fmt.Sprintf("%03d", n+1)
+	if agent := safeBatchName(entry.FilePrefix); agent != "" {
+		prefix = agent + "-" + prefix
+	}
 	if !s.Last.IsZero() {
 		prefix += "-" + s.Last.Local().Format("20060102")
 	}

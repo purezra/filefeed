@@ -51,9 +51,9 @@ replace('if !add(p.Role != "assistant", p) {', 'if !add(branch[i], p.Role != "as
 replace('case "claude", "qoder",', 'case "grok", "hermes", "claude", "qoder",');
 replace('switch s.Agent {\n\tcase "opencode":', `switch s.Agent {
 	case "grok":
-		return fileFeedGrok(s, true, func(_ time.Time, p Part) bool { return add(p.Role == "user", p) })
+		return fileFeedGrok(s, true, false, func(_ time.Time, p Part) bool { return add(p.Role == "user", p) })
 	case "hermes":
-		return fileFeedHermes(s, func(_ time.Time, p Part) bool { return add(p.Role == "user", p) })
+		return fileFeedHermes(s, false, func(_ time.Time, p Part) bool { return add(p.Role == "user", p) })
 	case "opencode":`);
 replace('"math"', '"math"\n\t"time"');
 writeFileSync(transcript, source);
@@ -135,6 +135,16 @@ func FileFeedList(agent string) []Managed {
 `);
 const opencodeTranscript = new URL("vendor/github.com/yetone/magpie/internal/sessions/transcript_opencode.go", import.meta.url);
 let opencodeSource = readFileSync(opencodeTranscript, "utf8");
+const contentFile = new URL("vendor/github.com/yetone/magpie/internal/sessions/content.go", import.meta.url);
+const contentSource = readFileSync(contentFile, "utf8");
+const codexEvent = 'if !bytes.Contains(b, cxItem) {\n\t\t\tif bytes.Contains(b, cxTurn) {';
+if (!contentSource.includes(codexEvent)) throw new Error("Pinned Magpie Codex transcript reader changed");
+writeFileSync(contentFile, contentSource.replace(codexEvent, `if !bytes.Contains(b, cxItem) {
+			if keep != nil && bytes.Contains(b, []byte("task_complete")) {
+				keep(b)
+			}
+			if bytes.Contains(b, cxTurn) {`));
+
 const opencodeBefore = `		if v, ok := f.m().oc.(ocV2DB); ok {
 			rows, err := v.db.Query("SELECT type,data FROM session_message WHERE session_id=? AND type IN ('user','assistant') ORDER BY seq", s.ID)
 			if err != nil {
@@ -165,13 +175,15 @@ const opencodeAfter = `		if v, ok := f.m().oc.(ocV2DB); ok {
 				if err := rows.Scan(&id, &role, &raw, &created); err != nil {
 					return err
 				}
-				at = time.UnixMilli(created)
-				if created == 0 { at = s.Start }`;
+				at = messageTime(created)`;
 if (!opencodeSource.includes(opencodeBefore)) throw new Error("Pinned Magpie OpenCode transcript reader changed");
 opencodeSource = opencodeSource.replace(opencodeBefore, opencodeAfter);
 const opencodePartsBefore = `				for _, p := range m.Content {
 					if !openCodeTranscriptPart(role, m.Model.ID, p, add) {`;
 const opencodePartsAfter = `				parts := m.Content
+				if project && m.Time.Completed > 0 {
+					at = messageTime(m.Time.Completed)
+				}
 				if len(parts) == 0 {
 					parts = side[id]
 				}
@@ -179,17 +191,25 @@ const opencodePartsAfter = `				parts := m.Content
 					if !openCodeTranscriptPart(role, m.Model.ID, p, add) {`;
 if (!opencodeSource.includes(opencodePartsBefore)) throw new Error("Pinned Magpie OpenCode transcript parts changed");
 opencodeSource = opencodeSource.replace(opencodePartsBefore, opencodePartsAfter)
+  .replace('Text    string            `json:"text"`', 'Time struct { Completed int64 `json:"completed"` } `json:"time"`\n\t\t\t\t\tText string `json:"text"`')
   .replace('"sort"', '"sort"\n\t"time"')
   .replace("func openCodeTranscript(s Session, add func(bool, Part) bool) error {", `func openCodeTranscript(s Session, add func(bool, Part) bool) error {
-	return openCodeDatedTranscript(s, func(_ time.Time, input bool, p Part) bool { return add(input, p) })
+	return openCodeDatedTranscript(s, false, func(_ time.Time, input bool, p Part) bool { return add(input, p) })
 }
 
-func openCodeDatedTranscript(s Session, say func(time.Time, bool, Part) bool) error {
+func openCodeDatedTranscript(s Session, project bool, say func(time.Time, bool, Part) bool) error {
+	messageTime := func(millis int64) time.Time {
+		if millis > 0 { return time.UnixMilli(millis) }
+		if project { return time.Time{} }
+		return s.Start
+	}
 	at := s.Start
 	add := func(input bool, p Part) bool { return say(at, input, p) }`)
   .replace("for _, m := range messages {", `for _, m := range messages {
-			at = time.UnixMilli(m.Time.Created)
-			if m.Time.Created == 0 { at = s.Start }`);
+			at = messageTime(m.Time.Created)
+			if project && m.Role == "assistant" && m.Time.Completed > 0 {
+				at = messageTime(m.Time.Completed)
+			}`);
 writeFileSync(opencodeTranscript, opencodeSource);
 const agy = new URL("vendor/github.com/yetone/magpie/internal/sessions/agy.go", import.meta.url);
 let agySource = readFileSync(agy, "utf8");
@@ -204,7 +224,33 @@ func agyFiles() []file {
 	return out
 }`;
 if (!agySource.includes(agyBefore)) throw new Error("Pinned Magpie agy lister changed");
-writeFileSync(agy, agySource.replace(agyBefore, agyAfter));
+const agyReader = "func agyTranscript(path string, keep func([]byte) bool, add func(bool, Part) bool) error {";
+if (!agySource.includes(agyReader)) throw new Error("Pinned Magpie agy transcript reader changed");
+agySource = agySource.replace(agyBefore, agyAfter).replace(agyReader, `${agyReader}
+	return agyDatedTranscript(path, keep, func(_ time.Time, input bool, part Part) bool { return add(input, part) })
+}
+
+func agyDatedTranscript(path string, keep func([]byte) bool, add func(time.Time, bool, Part) bool) error {`)
+  .replace("for _, p := range agyParts(steps[i]) {\n\t\t\tif !add(p.Role", `at, _ := time.Parse(time.RFC3339Nano, steps[i].CreatedAt)
+		for _, p := range agyParts(steps[i]) {
+			if !add(at, p.Role`);
+writeFileSync(agy, agySource);
+
+const omb = new URL("vendor/github.com/yetone/magpie/internal/sessions/openmausbot.go", import.meta.url);
+const ombSource = readFileSync(omb, "utf8");
+const ombReader = "func ombTranscript(s Session, add func(bool, Part) bool) error {";
+if (!ombSource.includes(ombReader)) throw new Error("Pinned Magpie OpenMausBot transcript reader changed");
+const ombAt = ombSource.indexOf(ombReader);
+const ombDated = ombSource.slice(ombAt).replace(ombReader, `${ombReader}
+	return ombDatedTranscript(s, func(_ time.Time, input bool, part Part) bool { return add(input, part) })
+}
+
+func ombDatedTranscript(s Session, say func(time.Time, bool, Part) bool) error {
+	var at int64
+	add := func(input bool, part Part) bool { return say(ombTime(at), input, part) }`)
+  .replace("SELECT role, kind, COALESCE", "SELECT at, role, kind, COALESCE")
+  .replace("rows.Scan(&role, &kind, &text, &raw)", "rows.Scan(&at, &role, &kind, &text, &raw)");
+writeFileSync(omb, ombSource.slice(0, ombAt) + ombDated);
 copyFileSync(
   new URL("agy_t3_test.go.txt", import.meta.url),
   new URL("vendor/github.com/yetone/magpie/internal/sessions/agy_t3_test.go", import.meta.url),

@@ -26,6 +26,16 @@ func FileFeedParts(s Session, each func(Part) bool) error {
 
 // FileFeedDatedParts is also used by Cindy's existing date-based exports.
 func FileFeedDatedParts(s Session, each func(time.Time, Part) bool) error {
+	return fileFeedDatedParts(s, false, each)
+}
+
+// Project sorting uses reply completion where the source records it and
+// leaves missing message timestamps empty instead of using session metadata.
+func FileFeedProjectDialogue(s Session, each func(time.Time, Part) bool) error {
+	return fileFeedDatedParts(s, true, each)
+}
+
+func fileFeedDatedParts(s Session, project bool, each func(time.Time, Part) bool) error {
 	if !Reads(s.Agent) {
 		return ErrNotRead
 	}
@@ -34,24 +44,37 @@ func FileFeedDatedParts(s Session, each func(time.Time, Part) bool) error {
 	}
 	switch s.Agent {
 	case "opencode":
-		return openCodeDatedTranscript(s, func(at time.Time, _ bool, p Part) bool { return each(at, p) })
+		return openCodeDatedTranscript(s, project, func(at time.Time, _ bool, p Part) bool { return each(at, p) })
 	case "grok":
-		return fileFeedGrok(s, false, each)
+		return fileFeedGrok(s, false, project, each)
 	case "hermes":
-		return fileFeedHermes(s, each)
+		return fileFeedHermes(s, project, each)
 	case "pi", "raft", "cindy", "omp":
-		return fileFeedPi(s, false, each)
+		return fileFeedPi(s, project, project, each)
 	case "codex", "claude", "qoder", "qoder-cn":
 		// Read timestamped events from this session's file without importing the parent transcript.
 		var at time.Time
 		return readTranscriptOf(s, func(line []byte) bool {
 			at, _ = time.Parse(time.RFC3339Nano, gjson.GetBytes(line, "timestamp").String())
-			if at.IsZero() {
+			if project && s.Agent == "codex" && gjson.GetBytes(line, "type").String() == "event_msg" &&
+				gjson.GetBytes(line, "payload.type").String() == "task_complete" {
+				return each(at, Part{Kind: "answer_complete"})
+			}
+			if at.IsZero() && !project {
 				at = s.Start
 			}
 			return true
 		}, func(_ bool, part Part) bool { return each(at, part) })
 	default:
+		if project {
+			switch s.Agent {
+			case "agy":
+				return agyDatedTranscript(s.Path, nil, func(at time.Time, _ bool, part Part) bool { return each(at, part) })
+			case "openmausbot":
+				return ombDatedTranscript(s, func(at time.Time, _ bool, part Part) bool { return each(at, part) })
+			}
+			return FileFeedParts(s, func(part Part) bool { return each(time.Time{}, part) })
+		}
 		return FileFeedParts(s, func(part Part) bool { return each(s.Start, part) })
 	}
 }
@@ -75,7 +98,7 @@ func FileFeedDialogue(s Session, each func(time.Time, Part) bool) error {
 		if s.Path == "" {
 			return ErrNoTranscript
 		}
-		return fileFeedPi(s, true, each)
+		return fileFeedPi(s, true, false, each)
 	default:
 		return FileFeedDatedParts(s, each)
 	}
@@ -106,7 +129,7 @@ func fileFeedPiText(e piEntry) []Part {
 	return parts
 }
 
-func fileFeedPi(s Session, dialogue bool, each func(time.Time, Part) bool) error {
+func fileFeedPi(s Session, dialogue, project bool, each func(time.Time, Part) bool) error {
 	return piTranscriptEntriesWith(s.Path, dialogue, func(entry piEntry, _ bool, part Part) bool {
 		if entry.Type != "message" {
 			return true
@@ -120,14 +143,14 @@ func fileFeedPi(s Session, dialogue bool, each func(time.Time, Part) bool) error
 				at = time.UnixMilli(int64(millis))
 			}
 		}
-		if at.IsZero() && s.Agent != "cindy" {
+		if at.IsZero() && !project && s.Agent != "cindy" {
 			at = s.Start
 		}
-		return at.IsZero() || each(at, part)
+		return (!project && at.IsZero()) || each(at, part)
 	})
 }
 
-func fileFeedGrok(s Session, full bool, each func(time.Time, Part) bool) error {
+func fileFeedGrok(s Session, full, project bool, each func(time.Time, Part) bool) error {
 	// Replayed updates in a fork belong to the original session's statistics.
 	var since time.Time
 	if !full {
@@ -140,10 +163,10 @@ func fileFeedGrok(s Session, full bool, each func(time.Time, Part) bool) error {
 		if micros := event.Get("timestamp_us").Int(); micros > 0 {
 			at = time.UnixMicro(micros)
 		}
-		if at.IsZero() {
+		if at.IsZero() && !project {
 			at = s.Start
 		}
-		if !since.IsZero() && at.Before(since) {
+		if !at.IsZero() && !since.IsZero() && at.Before(since) {
 			return true
 		}
 		content := update.Get("content")
@@ -184,7 +207,7 @@ func fileFeedGrok(s Session, full bool, each func(time.Time, Part) bool) error {
 	return err
 }
 
-func fileFeedHermes(s Session, each func(time.Time, Part) bool) error {
+func fileFeedHermes(s Session, project bool, each func(time.Time, Part) bool) error {
 	i := strings.LastIndexByte(s.Path, '#')
 	if i < 0 {
 		return ErrNoTranscript
@@ -211,7 +234,7 @@ func fileFeedHermes(s Session, each func(time.Time, Part) bool) error {
 	return newHermesDB(db).eachMessage(db, sid, func(m hermesMessage) {
 		if more && (m.role == "user" || m.role == "assistant") {
 			at := hermesTime(m.at)
-			if at.IsZero() {
+			if at.IsZero() && !project {
 				at = s.Start
 			}
 			more = each(at, Part{Role: m.role, Kind: "text", Text: hermesText(m.content)})

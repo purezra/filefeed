@@ -1006,10 +1006,10 @@ function bind() {
 // ------------------------------------------------------------------ 启动
 async function boot() {
   bind();
-  const openHeatSessions = bindSessions(copyText, () => {
+  const { openHeatSessions, openProjectMenu } = bindSessions(copyText, () => {
     if (Date.now() - lastSearchAt >= (state.config?.refreshSeconds ?? 0) * 1000) void runSearch(false);
   });
-  bindHeatmap(openHeatSessions);
+  bindHeatmap(openHeatSessions, openProjectMenu);
   const cfg = await Service.config();
   state.config = cfg;
   state.exts = cfg.exts;

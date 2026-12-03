@@ -222,8 +222,17 @@
       <p id="heatStatus" class="small muted" role="status" title="有消息时间的会话按消息计入，其余按会话开始时间计入。"></p>
       <div id="heatView"></div>
       <section id="heatDetail" class="heat-detail hide" aria-label="当天项目统计"></section>
+      <div id="heatExportStatus" class="session-status heat-export-status hide">
+        <span id="heatExportFeedback" class="small" role="status"></span>
+        <button id="showHeatExport" class="btn tiny ghost hide" type="button">查看导出位置</button>
+      </div>
     </main>
     <div id="heatTip" class="heat-tip hide" role="tooltip"></div>
+    <div id="quickProjectMenu" class="quick-project-menu" popover>
+      <div class="quick-project-menu-title small muted">导出项目全部 Agent 对话为 ZIP</div>
+      <button id="quickProjectExportAll" class="agent-menu-item" type="button">按 Agent 分文件夹</button>
+      <button id="quickProjectExportFlat" class="agent-menu-item" type="button">平铺到项目目录</button>
+    </div>
 
     <main id="sessionPage" aria-label="Agent 会话">
       <div class="session-choice">
@@ -238,6 +247,7 @@
       </div>
       <form id="quickExport" class="session-quick">
         <h2 id="quickTitle">导出这台电脑上的对话</h2>
+        <div class="quick-setup">
         <div id="quickDates">
           <div class="session-date-fields">
             <label class="small muted">开始日期 <input id="quickFrom" class="input" type="date" /></label>
@@ -248,14 +258,33 @@
         </div>
         <div id="quickProjects" class="hide">
           <div class="quick-project-picker">
-            <input id="quickProjectSearch" class="input" type="search" aria-label="搜索项目" placeholder="搜索项目名或目录" aria-controls="quickProjectResults" />
+            <div class="quick-project-toolbar">
+              <input id="quickProjectSearch" class="input" type="search" aria-label="搜索项目" placeholder="搜索项目名或目录" aria-controls="quickProjectResults" />
+              <select id="quickProjectSort" class="input" aria-label="项目排序依据">
+                <option value="updated">最后修改时间</option>
+                <option value="created">创建时间</option>
+                <option value="chars">总字数</option>
+              </select>
+              <select id="quickProjectOrder" class="input" aria-label="项目排序方向">
+                <option value="desc">降序</option>
+                <option value="asc">升序</option>
+              </select>
+            </div>
             <div id="quickProjectResults" class="quick-project-results" role="group" aria-label="项目列表"></div>
           </div>
           <p id="quickProjectPath" class="small muted"></p>
         </div>
         <div id="quickAgents" class="quick-agents" role="group" aria-label="导出 Agent"></div>
+        </div>
         <p id="quickRule" class="small muted">包含起止日。有消息时间的会话按消息截取，其余按会话创建日期导出。</p>
         <div class="session-choice">
+          <select id="quickProjectAgent" class="input hide" aria-label="导出 Agent">
+            <option value="all">全部 Agent</option>
+          </select>
+          <select id="quickProjectZipLayout" class="input hide" aria-label="项目 ZIP 布局">
+            <option value="agent">按 Agent 分文件夹</option>
+            <option value="flat">平铺到项目目录</option>
+          </select>
           <button id="quickSubmit" class="btn primary" type="submit">导出纯净 ZIP</button>
           <span id="quickExportScope" class="small muted">全部 Agent · 纯净 Markdown</span>
         </div>

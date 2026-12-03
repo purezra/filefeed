@@ -50,7 +50,7 @@ function level(chars: number, max: number) {
 
 type OpenSessions = (agent: string, project: string, label: string, keys: string[]) => void;
 
-export function bindHeatmap(openSessions: OpenSessions) {
+export function bindHeatmap(openSessions: OpenSessions, openProjectMenu: (event: MouseEvent, folder: string, fromHeat: boolean) => void) {
   const page = byId("heatPage");
   const form = byId<HTMLFormElement>("heatControls");
   const range = byId<HTMLSelectElement>("heatRange");
@@ -95,6 +95,7 @@ export function bindHeatmap(openSessions: OpenSessions) {
   from.value = to.value = localDay(new Date());
 
   byId("showHeat").onclick = () => {
+    byId("quickProjectMenu").hidePopover();
     document.body.classList.add("show-heat");
     document.body.classList.remove("show-sessions");
     byId("sessionPage").classList.add("hide");
@@ -131,7 +132,11 @@ export function bindHeatmap(openSessions: OpenSessions) {
     const folder = node("div", "muted small heat-folder", project.folder);
     folder.title = project.folder;
     card.append(head);
-    if (project.folder) card.append(folder);
+    if (project.folder) {
+      card.append(folder);
+      card.tabIndex = -1;
+      card.oncontextmenu = (event) => openProjectMenu(event, project.folder, true);
+    }
     for (const agent of project.agents) {
       const row = node("button", "heat-agent-row");
       row.type = "button";

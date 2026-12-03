@@ -214,12 +214,23 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   const quickFrom = byId<HTMLInputElement>("quickFrom");
   const quickTo = byId<HTMLInputElement>("quickTo");
   const quickSearch = byId<HTMLInputElement>("quickProjectSearch");
+  const quickSort = byId<HTMLSelectElement>("quickProjectSort");
+  const quickOrder = byId<HTMLSelectElement>("quickProjectOrder");
+  const quickProjectAgent = byId<HTMLSelectElement>("quickProjectAgent");
+  const quickProjectZipLayout = byId<HTMLSelectElement>("quickProjectZipLayout");
   const quickResults = byId("quickProjectResults");
+  const quickMenu = byId("quickProjectMenu");
+  const quickExportAll = byId<HTMLButtonElement>("quickProjectExportAll");
+  const quickExportFlat = byId<HTMLButtonElement>("quickProjectExportFlat");
+  const heatExportStatus = byId("heatExportStatus");
+  const heatExportFeedback = byId("heatExportFeedback");
+  const showHeatExport = byId<HTMLButtonElement>("showHeatExport");
   const quickAgents = byId("quickAgents");
   const quickSubmit = byId<HTMLButtonElement>("quickSubmit");
   let quickIndex: AgentQuickIndex | undefined;
-  let quickLoading = false;
-  let quickLoadedAt = 0;
+  let projectIndex: AgentQuickIndex | undefined;
+  const quickLoading = { date: false, project: false };
+  const quickLoadedAt = { date: 0, project: 0 };
   let quickAgent = "all";
   let quickProject = "";
   let bestProject: HTMLButtonElement | undefined;
@@ -312,6 +323,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   renderAgentPick();
 
   function setPage(sessions: boolean) {
+    quickMenu.hidePopover();
     document.body.classList.toggle("show-sessions", sessions);
     document.body.classList.remove("show-heat");
     page.classList.toggle("hide", !sessions);
@@ -1069,12 +1081,17 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   function updateQuickSubmit() {
     quickSubmit.disabled = exporting || (mode === "project" && !quickProject);
     byId("quickProjectPath").textContent = quickProject;
-    byId("quickExportScope").textContent = `${quickAgent === "all" ? "全部 Agent" : agentName(quickAgent)} · 纯净 Markdown`;
+    quickProjectAgent.value = quickAgent;
+    byId("quickExportScope").textContent = mode === "project" ? "纯净 Markdown"
+      : `${quickAgent === "all" ? "全部 Agent" : agentName(quickAgent)} · 纯净 Markdown`;
   }
 
   function updateProjects() {
+    quickMenu.hidePopover();
     const words = quickSearch.value.trim().toLowerCase().replaceAll("\\", "/").split(/\s+/).filter(Boolean);
-    const scored = (quickIndex?.projects ?? []).flatMap((project) => {
+    const metric = quickSort.value as "updated" | "created" | "chars";
+    const direction = quickOrder.value === "asc" ? 1 : -1;
+    const scored = (projectIndex?.projects ?? []).flatMap((project) => {
       const name = project.name.toLowerCase();
       const path = project.folder.toLowerCase().replaceAll("\\", "/");
       let score = 0;
@@ -1090,48 +1107,54 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
           score++;
         }
       }
-      return [{ project, score, time: Date.parse(project.updated) || 0 }];
-    }).sort((a, b) => b.score - a.score || b.time - a.time);
-    if (quickIndex && !scored.some(({ project }) => project.folder === quickProject)) quickProject = "";
+      return [{ project, score }];
+    }).sort(({ project: a }, { project: b }) => {
+      let difference: number;
+      if (metric === "chars") {
+        difference = a.chars - b.chars;
+      } else {
+        const first = a[metric] || "";
+        const second = b[metric] || "";
+        if (Boolean(first) !== Boolean(second)) return first ? -1 : 1;
+        difference = first.localeCompare(second);
+      }
+      return direction * difference || a.folder.localeCompare(b.folder, "zh");
+    });
+    if (projectIndex && !scored.some(({ project }) => project.folder === quickProject)) quickProject = "";
     if (words.length && scored.length === 1) quickProject = scored[0]!.project.folder;
-    const groups = new Map<string, { panel: HTMLDetailsElement; list: HTMLDivElement }>();
     const content = document.createDocumentFragment();
     bestProject = undefined;
-    for (const { project } of scored) {
-      const clean = project.folder.replace(/[\\/]+$/, "");
-      const at = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-      const parent = at === 0 ? "/" : at > 0 ? clean.slice(0, at) : clean;
-      const key = folderKey(parent);
-      let group = groups.get(key);
-      if (!group) {
-        const panel = node("details", "", "quick-project-group");
-        const summary = node("summary", parent, "quick-project-parent");
-        summary.title = parent;
-        const list = node("div", "", "quick-project-items");
-        panel.open = Boolean(words.length || groups.size === 0);
-        panel.append(summary, list);
-        groups.set(key, group = { panel, list });
-        content.append(panel);
-      }
+    let bestScore = -1;
+    for (const { project, score } of scored) {
       const button = node("button", "", "quick-project-option");
       button.type = "button";
       button.title = project.folder;
       button.setAttribute("aria-pressed", String(quickProject === project.folder));
-      const updated = node("time", project.updated ? dateTime(project.updated) : "时间未知");
-      if (project.updated) updated.dateTime = project.updated;
-      updated.title = "最后活跃时间";
-      button.append(node("strong", project.name), updated);
-      if (quickProject === project.folder) group.panel.open = true;
+      const label = node("span", "", "quick-project-label");
+      label.append(node("strong", project.name), node("span", project.folder, "small muted"));
+      button.append(label);
+      if (metric === "chars") {
+        button.append(node("span", `${number.format(project.chars)} 字`, "small muted"));
+      } else {
+        const stamp = project[metric] || "";
+        const time = node("time", stamp ? dateTime(stamp) : "时间未知", "small muted");
+        if (stamp) time.dateTime = stamp;
+        button.append(time);
+      }
       button.onclick = () => {
         quickResults.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
         button.setAttribute("aria-pressed", "true");
         quickProject = project.folder;
         updateQuickSubmit();
       };
-      bestProject ??= button;
-      group.list.append(button);
+      button.oncontextmenu = (event) => openProjectMenu(event, project.folder, false);
+      if (score > bestScore) {
+        bestProject = button;
+        bestScore = score;
+      }
+      content.append(button);
     }
-    if (!scored.length) content.append(node("p", quickLoading ? "正在查找项目…" : "没有匹配的项目", "small muted"));
+    if (!scored.length) content.append(node("p", quickLoading.project ? "正在统计项目对话…" : "没有匹配的项目", "small muted"));
     quickResults.replaceChildren(content);
     updateQuickSubmit();
   }
@@ -1139,7 +1162,10 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   function renderQuickAgents() {
     const all = Object.entries(quickIndex?.agents ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     if (quickIndex && quickAgent !== "all" && !Object.hasOwn(quickIndex.agents, quickAgent)) quickAgent = "all";
-    quickAgents.replaceChildren(...["all", ...all.map(([id]) => id)].map((id) => {
+    const ids = ["all", ...all.map(([id]) => id)];
+    quickProjectAgent.replaceChildren(...ids.map((id) => new Option(id === "all" ? "全部 Agent" : agentName(id), id)));
+    quickProjectAgent.value = quickAgent;
+    quickAgents.replaceChildren(...ids.map((id) => {
       const button = node("button", "", "quick-agent-card");
       button.type = "button";
       button.dataset.agent = id;
@@ -1162,18 +1188,20 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     }, { timeout: 400 });
   }
 
-  async function loadQuickIndex() {
-    if (quickLoading || Date.now() - quickLoadedAt < 30_000) return;
-    quickLoading = true;
-    if (mode === "project" && !quickIndex) updateProjects();
+  async function loadQuickIndex(view: "date" | "project") {
+    if (quickLoading[view] || Date.now() - quickLoadedAt[view] < 30_000) return;
+    quickLoading[view] = true;
+    if (view === "project" && !projectIndex) updateProjects();
     try {
-      quickIndex = await Service.agentQuickIndex();
-      quickLoadedAt = Date.now();
+      const index = await Service.agentQuickIndex(view === "project");
+      if (view === "project") projectIndex = index;
+      quickIndex = index;
+      quickLoadedAt[view] = Date.now();
       renderQuickAgents();
     } catch (error) {
       feedback.textContent = message(error);
     } finally {
-      quickLoading = false;
+      quickLoading[view] = false;
       if (mode === "project") {
         updateProjects();
         if (quickIndex) warmBrowse();
@@ -1183,6 +1211,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   }
 
   function setMode(next: typeof mode) {
+    quickMenu.hidePopover();
     mode = next;
     for (const [key, button] of Object.entries(modes)) {
       button.classList.toggle("on", key === next);
@@ -1198,6 +1227,9 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     byId("clearHeatSessions").classList.toggle("hide", !browse || !heatScope);
     byId("quickDates").classList.toggle("hide", project);
     byId("quickProjects").classList.toggle("hide", !project);
+    quickAgents.classList.toggle("hide", project);
+    quickProjectAgent.classList.toggle("hide", !project);
+    quickProjectZipLayout.classList.toggle("hide", !project);
     byId("quickTitle").textContent = project ? "导出一个项目的全部对话" : "导出这台电脑上的对话";
     byId("quickRule").textContent = project ? "包含该目录和子目录中可读取的全部历史。"
       : "包含起止日。有消息时间的会话按消息截取，其余按会话创建日期导出。";
@@ -1208,13 +1240,26 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     if (browse) render();
     updateQuickSubmit();
     if (browse && !rows) void refresh();
-    if (!browse) void loadQuickIndex();
+    if (!browse) void loadQuickIndex(next);
   }
 
   for (const next of ["date", "project", "browse"] as const) {
     modes[next].onclick = () => setMode(next);
   }
   quickSearch.oninput = updateProjects;
+  quickProjectAgent.onchange = () => {
+    quickAgent = quickProjectAgent.value;
+    for (const button of quickAgents.querySelectorAll<HTMLButtonElement>(".quick-agent-card")) {
+      button.setAttribute("aria-pressed", String(button.dataset.agent === quickAgent));
+    }
+    updateQuickSubmit();
+  };
+  quickSort.onchange = quickOrder.onchange = () => {
+    updateProjects();
+    quickResults.scrollTop = 0;
+  };
+  quickResults.onscroll = () => quickMenu.hidePopover();
+  byId("heatPage").onscroll = () => quickMenu.hidePopover();
   quickSearch.onkeydown = (event) => {
     if (event.key !== "Enter" || event.isComposing) return;
     event.preventDefault();
@@ -1222,7 +1267,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     bestProject?.focus();
   };
   renderQuickAgents();
-  void loadQuickIndex();
+  void loadQuickIndex("date");
   const setQuickDays = (days: number) => {
     const first = new Date();
     first.setDate(first.getDate() - days + 1);
@@ -1234,33 +1279,70 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   byId("quickToday").onclick = () => setQuickDays(1);
   byId("quickThreeDays").onclick = () => setQuickDays(3);
   quick.noValidate = true;
-  quick.onsubmit = async (event) => {
+  quick.onsubmit = (event) => {
     event.preventDefault();
     if (exporting) return;
     const project = mode === "project" ? quickProject : "";
     if (mode === "project" && !project) return;
     const dates = project ? wholeSession : readDates(quickFrom, quickTo, true);
-    if (!dates) return;
+    if (dates) void exportQuick(project, quickAgent, dates, project ? quickProjectZipLayout.value : "");
+  };
+
+  function openProjectMenu(event: MouseEvent, project: string, fromHeat: boolean) {
+    event.preventDefault();
+    if (exporting) return;
+    const card = event.currentTarget as HTMLElement;
+    const anchor = (event.target as HTMLElement).closest("button") ?? card;
+    anchor.focus({ preventScroll: true });
+    const rect = anchor.getBoundingClientRect();
+    const x = event.clientX || rect.left;
+    const y = event.clientY || rect.bottom;
+    for (const [button, zipLayout] of [[quickExportAll, "agent"], [quickExportFlat, "flat"]] as const) {
+      button.onclick = () => {
+        quickMenu.hidePopover();
+        void exportQuick(project, "all", wholeSession, zipLayout, fromHeat);
+      };
+    }
+    quickMenu.showPopover();
+    quickMenu.style.left = `${Math.max(6, Math.min(x, innerWidth - quickMenu.offsetWidth - 6))}px`;
+    quickMenu.style.top = `${Math.max(6, Math.min(y, innerHeight - quickMenu.offsetHeight - 6))}px`;
+    quickExportAll.focus();
+  }
+
+  async function exportQuick(project: string, agent: string, dates: AgentDateRange, zipLayout: string, fromHeat = false) {
+    if (exporting) return;
     setExporting(true);
-    clearFeedback();
-    feedback.textContent = "正在准备纯净 ZIP…";
+    const status = fromHeat ? heatExportFeedback : feedback;
+    const link = fromHeat ? showHeatExport : archiveLink;
+    const preparing = "正在准备纯净 ZIP…";
+    if (fromHeat) {
+      link.classList.add("hide");
+      heatExportStatus.classList.remove("hide");
+    } else clearFeedback();
+    status.textContent = preparing;
     try {
       const label = project ? groupTitle(project) : `Agent 会话 ${dateLabel(dates)}`;
-      const result = await Service.exportCleanZip(project, label, quickAgent, dates);
+      const result = await Service.exportCleanZip(project, label, agent, dates, zipLayout);
       if (!result) return;
-      archivePath = result.path;
-      feedback.textContent = archivePath ? `已导出 ${number.format(result.exported)} 个纯净会话。`
+      if (fromHeat) {
+        showHeatExport.onclick = async () => {
+          const error = await Service.reveal(result.path);
+          if (error) status.textContent = error;
+        };
+      } else archivePath = result.path;
+      status.textContent = result.path ? `已导出 ${number.format(result.exported)} 个纯净会话。`
         : "没有可导出的纯净对话。";
-      if (result.skipped) feedback.textContent += ` ${number.format(result.skipped)} 个会话读取失败或仅有元数据。`;
-      archiveLink.textContent = "查看导出位置";
-      archiveLink.classList.toggle("hide", !archivePath);
+      if (result.skipped) status.textContent += ` ${number.format(result.skipped)} 个会话读取失败或仅有元数据。`;
+      link.textContent = "查看导出位置";
+      link.classList.toggle("hide", !result.path);
     } catch (error) {
-      feedback.textContent = message(error);
+      status.textContent = message(error);
     } finally {
-      if (feedback.textContent === "正在准备纯净 ZIP…") feedback.textContent = "";
+      if (status.textContent === preparing) status.textContent = "";
+      if (fromHeat && !status.textContent) heatExportStatus.classList.add("hide");
       setExporting(false);
     }
-  };
+  }
   const installSkill = byId<HTMLButtonElement>("installSessionSkill");
   const installCLI = byId<HTMLButtonElement>("installSessionCLI");
   installCLI.onclick = async () => {
@@ -1480,7 +1562,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     criteriaChanged();
   };
 
-  return (id: string, project: string, label: string, keys: string[]) => {
+  function openHeatSessions(id: string, project: string, label: string, keys: string[]) {
     setPage(true);
     closeAgentMenu();
     calendarMode = dateMode = false;
@@ -1497,5 +1579,6 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     const matches = filteredRows();
     if (matches.length) select(matches.find((row) => row.readable) ?? matches[0], true);
     if (matches.length < heatScope.keys.size) void refresh();
-  };
+  }
+  return { openHeatSessions, openProjectMenu };
 }

@@ -56,6 +56,8 @@ export interface AgentProject {
   name: string;
   folder: string;
   updated: string;
+  created?: string;
+  chars: number;
 }
 
 export interface AgentQuickIndex {
@@ -237,7 +239,7 @@ export const Service = {
   agentCalendar: bind<[string], AgentCalendar>("Service.AgentCalendar", (month: string) => [month]),
   agentDateSessions: bind<[string, AgentDateRange], AgentDateMatches>("Service.AgentDateSessions", (agent: string, dates: AgentDateRange) => [agent, dates]),
   agentHeatmap: bind<[string, string], Heatmap>("Service.AgentHeatmap", (from: string, to: string) => [from, to]),
-  agentQuickIndex: bind<[], AgentQuickIndex>("Service.AgentQuickIndex", () => []),
+  agentQuickIndex: bind<[boolean], AgentQuickIndex>("Service.AgentQuickIndex", (projects: boolean) => [projects]),
   agentSessions: bind<[], AgentSession[]>("Service.AgentSessions", () => []),
   agentTranscript: bind<[string, boolean, AgentDateRange, number], AgentTranscript>("Service.AgentTranscript", (key: string, clean: boolean, dates: AgentDateRange, before: number) => [key, clean, dates, before]),
   cachedAgentSessions: bind<[], AgentSession[]>("Service.CachedAgentSessions", () => []),
@@ -255,7 +257,7 @@ export const Service = {
   deleteFiles: bind<[string[]], string>("Service.DeleteFiles", (paths: string[]) => [paths]),
   exportAgentSession: bind<[string, string, boolean, AgentDateRange], string>("Service.ExportAgentSession", (key: string, agent: string, clean: boolean, dates: AgentDateRange) => [key, agent, clean, dates]),
   exportAgentSessions: bind<[string, AgentExportItem[], boolean, string, AgentDateRange], AgentBatch>("Service.ExportAgentSessions", (group: string, items: AgentExportItem[], clean: boolean, format: string, dates: AgentDateRange) => [group, items, clean, format, dates]),
-  exportCleanZip: bind<[string, string, string, AgentDateRange], AgentBatch>("Service.ExportCleanZip", (project: string, label: string, agent: string, dates: AgentDateRange) => [project, label, agent, dates]),
+  exportCleanZip: bind<[string, string, string, AgentDateRange, string], AgentBatch>("Service.ExportCleanZip", (project: string, label: string, agent: string, dates: AgentDateRange, layout: string) => [project, label, agent, dates, layout]),
   installSessionCLI: bind<[], string>("Service.InstallSessionCLI", () => []),
   installSessionSkill: bind<[], SessionSkillInstall>("Service.InstallSessionSkill", () => []),
   /**

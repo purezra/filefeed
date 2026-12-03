@@ -26,6 +26,44 @@ func TestProjectScope(t *testing.T) {
 	}
 }
 
+func TestProjectQuickIndexUsesDialogueAcrossAgentsAndDescendants(t *testing.T) {
+	root := t.TempDir()
+	makeSession := func(agent, name, cwd, body string) sessions.Managed {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return sessions.Managed{Session: sessions.Session{
+			Agent: agent, Path: path, Cwd: cwd, Transcript: true,
+			Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			Last:  time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC),
+		}}
+	}
+	project := filepath.Join(root, "app")
+	index := projectQuickIndex([]sessions.Managed{
+		makeSession("codex", "codex.jsonl", project, `{"timestamp":"2026-02-01T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"问"}]}}
+{"timestamp":"2026-02-01T10:00:05Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"答复"}]}}
+{"timestamp":"2026-02-01T10:00:09.123456789Z","type":"event_msg","payload":{"type":"task_complete"}}
+{"timestamp":"2026-02-01T10:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"后续问题"}]}}
+`),
+		makeSession("pi", "pi.jsonl", filepath.Join(project, "src"), `{"type":"message","id":"user","parentId":null,"timestamp":"2026-01-31T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"子目录"}]}}
+`),
+		makeSession("pi", "other.jsonl", project+"-other", `{"type":"message","id":"other","parentId":null,"timestamp":"2025-01-31T10:00:00Z","message":{"role":"user","content":"独立项目"}}
+`),
+	})
+	if len(index.Projects) != 3 {
+		t.Fatalf("got %d projects", len(index.Projects))
+	}
+	got := index.Projects[0]
+	if got.Chars != 10 || got.Created != "2026-01-31T10:00:00.000000000Z" || got.Updated != "2026-02-01T10:00:09.123456789Z" {
+		t.Fatalf("wrong project dialogue totals: %+v", got)
+	}
+	if child := index.Projects[1]; child.Chars != 3 || child.Updated != "" {
+		t.Fatalf("a question-only project has no reply end time: %+v", child)
+	}
+}
+
 func TestProjectShortcutReplacesOnlyItsOwnFiles(t *testing.T) {
 	project := t.TempDir()
 	name := "ff-all-1-nocindy"

@@ -172,6 +172,8 @@ type AgentProject struct {
 	Name    string `json:"name"`
 	Folder  string `json:"folder"`
 	Updated string `json:"updated"`
+	Created string `json:"created,omitempty"`
+	Chars   int    `json:"chars"`
 }
 
 type AgentQuickIndex struct {
@@ -179,13 +181,17 @@ type AgentQuickIndex struct {
 	Projects []AgentProject `json:"projects"`
 }
 
-func (s Service) AgentQuickIndex(ctx context.Context) (AgentQuickIndex, error) {
+func (s Service) AgentQuickIndex(ctx context.Context, projects bool) (AgentQuickIndex, error) {
 	var result AgentQuickIndex
-	err := s.sessionCommand(ctx, &result, "quick-index")
+	args := []string{"quick-index"}
+	if projects {
+		args = append(args, "project")
+	}
+	err := s.sessionCommand(ctx, &result, args...)
 	return result, err
 }
 
-func (s Service) ExportCleanZip(ctx context.Context, project, label, agent string, dates AgentDateRange) (AgentBatch, error) {
+func (s Service) ExportCleanZip(ctx context.Context, project, label, agent string, dates AgentDateRange, layout string) (AgentBatch, error) {
 	var result AgentBatch
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 		Parent: mygo.CallerWindow(ctx), Title: "导出纯净对话 ZIP",
@@ -195,7 +201,7 @@ func (s Service) ExportCleanZip(ctx context.Context, project, label, agent strin
 	if err != nil || path == "" {
 		return result, err
 	}
-	err = s.sessionCommand(ctx, &result, "clean-zip", project, agent, dates.From, dates.To, path)
+	err = s.sessionCommand(ctx, &result, "clean-zip", project, agent, dates.From, dates.To, path, layout)
 	return result, err
 }
 

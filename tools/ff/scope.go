@@ -18,6 +18,8 @@ type sessionProject struct {
 	Folder  string `json:"folder"`
 	Updated string `json:"updated"`
 	Count   int    `json:"count"`
+	Created string `json:"created,omitempty"`
+	Chars   int    `json:"chars"`
 }
 
 type quickIndex struct {
@@ -84,12 +86,53 @@ func collectQuickIndex(all []sessions.Managed, match string) quickIndex {
 		}
 		index[key] = len(result.Projects)
 		latest = append(latest, updated)
-		result.Projects = append(result.Projects, sessionProject{projectName(folder), folder, stamp, 1})
+		result.Projects = append(result.Projects, sessionProject{Name: projectName(folder), Folder: folder, Updated: stamp, Count: 1})
 	}
 	return result
 }
 
-func exportScope(project, agent, from, to, output string) (batchResult, error) {
+// The desktop export includes descendants, so its sort values cover that same scope.
+func projectQuickIndex(all []sessions.Managed) quickIndex {
+	result := collectQuickIndex(all, "")
+	index := make(map[string]int, len(result.Projects))
+	for i, p := range result.Projects {
+		index[heatFolderKey(p.Folder)] = i
+	}
+	totals := make([]projectDialogue, len(result.Projects))
+	stats := scanSessions(all, func(s sessions.Session) projectDialogue {
+		if projectFolder(s) == "" {
+			return projectDialogue{}
+		}
+		return scanProjectDialogue(s)
+	})
+	for i, s := range all {
+		key := heatFolderKey(projectFolder(s.Session))
+		for key != "" {
+			if j, ok := index[key]; ok {
+				totals[j].merge(stats[i])
+			}
+			at := strings.LastIndexByte(key, '/')
+			if at < 0 || key == "/" {
+				break
+			}
+			key = key[:max(1, at)]
+		}
+	}
+	for i, stat := range totals {
+		const timestamp = "2006-01-02T15:04:05.000000000Z"
+		p := &result.Projects[i]
+		p.Chars, p.Updated = stat.Chars, ""
+		if !stat.Created.IsZero() {
+			p.Created = stat.Created.UTC().Format(timestamp)
+		}
+		if !stat.Updated.IsZero() {
+			p.Updated = stat.Updated.UTC().Format(timestamp)
+		}
+	}
+	return result
+}
+
+func exportScope(project, agent, from, to, output, layout string) (batchResult, error) {
 	dates, err := parseDateRange(from, to)
 	if err != nil {
 		return batchResult{}, err
@@ -103,6 +146,9 @@ func exportScope(project, agent, from, to, output string) (batchResult, error) {
 	if project == "" && !dates.active() {
 		return batchResult{}, errors.New("请选择项目或日期范围")
 	}
+	if layout != "" && (project == "" || (layout != "agent" && layout != "flat")) {
+		return batchResult{}, errors.New("无效的项目 ZIP 布局")
+	}
 	if output == "" || !strings.EqualFold(filepath.Ext(output), ".zip") {
 		return batchResult{}, errors.New("请选择 ZIP 导出位置")
 	}
@@ -110,10 +156,10 @@ func exportScope(project, agent, from, to, output string) (batchResult, error) {
 	if err != nil {
 		return batchResult{}, err
 	}
-	return exportSelection(project, agent, output, dates, true, false)
+	return exportSelection(project, agent, output, dates, true, false, layout)
 }
 
-func exportSelection(project, agent, output string, dates dateRange, zip, noCindy bool) (batchResult, error) {
+func exportSelection(project, agent, output string, dates dateRange, zip, noCindy bool, layout string) (batchResult, error) {
 	label := "Agent 会话"
 	if project != "" {
 		label = projectName(project)
@@ -144,6 +190,17 @@ func exportSelection(project, agent, output string, dates dateRange, zip, noCind
 		key := sessions.SessionRef(s.Session)
 		candidates[key] = s.Session
 		entry := batchEntry{Key: key, Groups: []string{rowAgent(s.Session)}}
+		if layout != "" {
+			name := rowAgent(s.Session)
+			if name == "claude" {
+				name = "claudecode"
+			}
+			entry.Groups[0] = name
+			if layout == "flat" {
+				entry.Groups = nil
+				entry.FilePrefix = name
+			}
+		}
 		if project == "" {
 			folderKey := heatFolderKey(folder)
 			group := projectGroups[folderKey]
@@ -166,11 +223,20 @@ func exportSelection(project, agent, output string, dates dateRange, zip, noCind
 		}
 		if s.Agent == "cindy" && zip {
 			origin, record := cindyOrigin(s.Session, names)
+			var groups []string
 			if record.scheduled {
-				entry.Groups = append(entry.Groups, "自动化")
+				groups = append(groups, "自动化")
 			}
-			entry.Groups = append(entry.Groups, origin.Channel, origin.Topic)
-			entry.Name = origin.Topic
+			groups = append(groups, origin.Channel, origin.Topic)
+			if layout == "" {
+				entry.Groups = append(entry.Groups, groups...)
+				entry.Name = origin.Topic
+			} else {
+				if origin.Topic == "" {
+					groups[len(groups)-1] = batchStem(batchEntry{}, s.Session)
+				}
+				entry.Name = strings.Join(groups, " · ")
+			}
 		}
 		if !zip {
 			entry.Name = rowAgent(s.Session)
@@ -205,7 +271,7 @@ func runCleanCommand(args []string) error {
 				now := time.Now()
 				*from, *to = now.AddDate(0, 0, 1-*days).Format(time.DateOnly), now.Format(time.DateOnly)
 			}
-			result, err := exportScope(*project, *agent, *from, *to, *output)
+			result, err := exportScope(*project, *agent, *from, *to, *output, "")
 			if err != nil {
 				return err
 			}

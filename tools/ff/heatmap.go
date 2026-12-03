@@ -201,10 +201,11 @@ func buildHeatmap(from, to string) (heatResult, error) {
 			skipped[agent]++
 			continue
 		}
-		folder := heatFolderKey(s.Cwd)
+		project := projectFolder(s.Session)
+		folder := heatFolderKey(project)
 		for day, chars := range scanned[i].days {
 			if _, ok := folders[folder]; !ok {
-				folders[folder] = s.Cwd
+				folders[folder] = project
 			}
 			key := heatKey{day, folder, agent}
 			count := counts[key]

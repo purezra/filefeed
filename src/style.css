@@ -232,12 +232,11 @@ header {
 
 .session-controls { display: grid; gap: var(--sp-2); }
 #sessionPage:has(#quickExport:not(.hide)) { overflow: auto; }
+#sessionPage > .session-status:not(:has(> :not(.hide, :empty, .grow))) { display: none; }
 .session-quick {
-  align-self: flex-start;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-3);
-  width: min(100%, 900px);
-  margin-block: var(--sp-2);
   padding: var(--sp-4);
   border: 1px solid var(--line2);
   border-radius: var(--r-sm);
@@ -245,6 +244,20 @@ header {
 }
 .session-quick h2, .session-quick p { margin: 0; }
 .session-quick h2 { font-size: var(--fs-title, 17px); }
+.quick-setup { display: flex; flex-direction: column; gap: var(--sp-3); }
+.session-quick:has(#quickProjects:not(.hide)),
+.quick-setup:has(#quickProjects:not(.hide)), #quickProjects, .quick-project-picker {
+  flex: 1 0 0;
+  display: flex;
+  flex-direction: column;
+}
+@media (min-width: 1050px) {
+  .quick-setup:has(#quickDates:not(.hide)) {
+    display: grid;
+    grid-template-columns: minmax(340px, 1fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}
 .session-quick .session-date-fields label { display: grid; gap: var(--sp-1); }
 .session-quick .session-date-fields { align-items: end; }
 .quick-agents {
@@ -272,38 +285,51 @@ header {
   background: var(--panel2);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-.quick-project-picker {
-  display: grid;
-  grid-template-columns: minmax(130px, 1fr) minmax(0, 3fr);
-  align-items: start;
+.quick-project-picker { gap: var(--sp-2); }
+.quick-project-toolbar {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-2);
 }
-.quick-project-picker input { width: 100%; min-width: 0; }
+.quick-project-toolbar input { flex: 1 1 220px; min-width: 0; }
 .quick-project-results {
+  flex: 1 1 112px;
   min-width: 0;
-  max-height: min(38vh, 340px);
+  min-height: 112px;
   overflow: auto;
+  scrollbar-gutter: stable;
   border: 1px solid var(--line2);
   border-radius: var(--r-sm);
-  padding: var(--sp-2);
+  background: var(--panel2);
+  padding: var(--sp-1);
 }
-.quick-project-parent {
-  padding: var(--sp-2);
-  color: var(--dim);
+.quick-project-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+}
+.quick-project-option + .quick-project-option { margin-top: 4px; }
+.quick-project-label { display: grid; min-width: 0; }
+.quick-project-label > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
 }
-.quick-project-items { display: grid; gap: 4px; padding: 0 2px var(--sp-2); }
-.quick-project-option { justify-content: space-between; flex-wrap: wrap; }
-.quick-project-option strong { overflow-wrap: anywhere; }
-.quick-project-option time { font-size: .85em; color: var(--dim); }
+.quick-project-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: calc(100% - 12px);
+  padding: var(--sp-1);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.quick-project-menu-title { padding: var(--sp-1) var(--sp-2); }
+.quick-project-menu .agent-menu-item { width: 100%; }
 #quickProjectPath { overflow-wrap: anywhere; margin-top: var(--sp-2); }
 #quickProjectPath:empty { display: none; }
-@media (max-width: 760px) {
-  .quick-project-picker { grid-template-columns: minmax(0, 1fr); }
-}
 .session-choice, .session-filters, .session-date-fields, .session-date-actions, .session-status, .session-detail-actions {
   display: flex;
   align-items: center;
@@ -1216,6 +1242,17 @@ footer {
 .heat-bar .seg button { white-space: nowrap; }
 #heatAmount { width: 64px; }
 #heatStatus { margin: 0; }
+.heat-export-status {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  align-self: start;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
 #heatView { min-width: 0; }
 #heatAgents { position: relative; }
 #heatAgentSummary { display: flex; align-items: center; gap: var(--sp-1); list-style: none; }
@@ -1362,7 +1399,8 @@ footer {
   gap: var(--sp-1);
   min-width: 0;
   padding: var(--sp-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line2);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 8%);
   border-radius: var(--r-lg);
   background: var(--panel);
 }

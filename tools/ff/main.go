@@ -232,14 +232,20 @@ func desktop(args []string) error {
 			return err
 		}
 		return encode(path)
-	case args[0] == "clean-zip" && len(args) == 6:
-		result, err := exportScope(args[1], args[2], args[3], args[4], args[5])
+	case args[0] == "clean-zip" && (len(args) == 6 || len(args) == 7):
+		layout := ""
+		if len(args) == 7 {
+			layout = args[6]
+		}
+		result, err := exportScope(args[1], args[2], args[3], args[4], args[5], layout)
 		if err != nil {
 			return err
 		}
 		return encode(result)
 	case args[0] == "quick-index" && len(args) == 1:
 		return encode(collectQuickIndex(localSessions("all"), ""))
+	case args[0] == "quick-index" && len(args) == 2 && args[1] == "project":
+		return encode(projectQuickIndex(localSessions("all")))
 	case args[0] == "list" && len(args) == 1:
 		all := localSessions("all")
 		rows := make([]sessionRow, 0, len(all))

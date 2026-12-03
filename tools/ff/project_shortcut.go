@@ -37,7 +37,7 @@ func runProjectShortcut(shortcut, args []string) error {
 	now := time.Now()
 	dates := dateRange{start: now.Add(-time.Duration(days) * 24 * time.Hour), end: now}
 	result, err := writeProjectExport(project, shortcut[0], func(output string) (batchResult, error) {
-		return exportSelection(project, shortcut[1], output, dates, false, excludeCindy)
+		return exportSelection(project, shortcut[1], output, dates, false, excludeCindy, "")
 	})
 	if err != nil {
 		return err
