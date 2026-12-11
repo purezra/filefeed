@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <title>FileFeed Owl Icon (Light)</title>
+  <defs>
+    <!-- Light Fluent app tile background -->
+    <linearGradient id="bgLight" x1="16" y1="16" x2="240" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5FAFF"/>
+      <stop offset="55%" stop-color="#E2F2FE"/>
+      <stop offset="100%" stop-color="#C8E6FD"/>
+    </linearGradient>
+
+    <!-- Crisp ice-blue rim for clear edge definition on pure white surfaces -->
+    <linearGradient id="rimLight" x1="16" y1="16" x2="240" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#7DD3FC" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.75"/>
+    </linearGradient>
+
+    <!-- Owl body gradient (fresh Fluent ocean-teal to azure) -->
+    <linearGradient id="owlBodyLight" x1="128" y1="44" x2="128" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="55%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#0369A1"/>
+    </linearGradient>
+
+    <!-- Owl wing accent gradient -->
+    <linearGradient id="wingLight" x1="48" y1="120" x2="208" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0369A1"/>
+      <stop offset="100%" stop-color="#075985"/>
+    </linearGradient>
+
+    <!-- Owl brow / facial mask highlight -->
+    <linearGradient id="maskLight" x1="128" y1="68" x2="128" y2="142" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.1"/>
+    </linearGradient>
+
+    <!-- Warm amber beak -->
+    <linearGradient id="beakLight" x1="128" y1="112" x2="128" y2="138" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+
+    <!-- Chest file card (crisp white paper) -->
+    <linearGradient id="fileCardLight" x1="88" y1="146" x2="168" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F0F9FF"/>
+    </linearGradient>
+
+    <!-- Folded corner on chest file -->
+    <linearGradient id="fileFoldLight" x1="150" y1="146" x2="168" y2="164" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+
+    <!-- Feed wave gradients -->
+    <linearGradient id="feedInnerLight" x1="104" y1="170" x2="126" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="feedOuterLight" x1="104" y1="156" x2="140" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+
+    <!-- Soft Fluent shadow under owl -->
+    <filter id="owlShadowLight" x="34" y="34" width="188" height="198" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#0369A1" flood-opacity="0.22"/>
+    </filter>
+
+    <!-- Subtle shadow under chest file card -->
+    <filter id="cardShadowLight" x="78" y="138" width="100" height="82" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#0C4A6E" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <!-- Base Fluent Squircle -->
+  <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#bgLight)"/>
+  <rect x="17" y="17" width="222" height="222" rx="53" stroke="url(#rimLight)" stroke-width="2"/>
+
+  <!-- Geometric Owl Group -->
+  <g filter="url(#owlShadowLight)">
+    <!-- Left & Right tucked wings (depth layer) -->
+    <path d="M 60 120 C 44 138, 44 176, 68 198 C 72 178, 72 146, 68 122 Z" fill="url(#wingLight)"/>
+    <path d="M 196 120 C 212 138, 212 176, 188 198 C 184 178, 184 146, 188 122 Z" fill="url(#wingLight)"/>
+
+    <!-- Main Owl Silhouette with crisp geometric ear tufts -->
+    <path d="M 66 48
+             C 68 44, 74 44, 79 48
+             L 106 66
+             C 118 63, 138 63, 150 66
+             L 177 48
+             C 182 44, 188 44, 190 48
+             C 199 68, 202 92, 200 122
+             C 198 176, 174 214, 128 214
+             C 82 214, 58 176, 56 122
+             C 54 92, 57 68, 66 48 Z"
+          fill="url(#owlBodyLight)"/>
+
+    <!-- Subtle inner brow / facial disc highlight -->
+    <path d="M 68 104 C 68 78, 86 68, 108 72 C 120 74, 124 80, 128 84 C 132 80, 136 74, 148 72 C 170 68, 188 78, 188 104 C 188 126, 170 138, 148 136 C 136 135, 132 130, 128 126 C 124 130, 120 135, 108 136 C 86 138, 68 126, 68 104 Z"
+          fill="url(#maskLight)"/>
+  </g>
+
+  <!-- Eyes (crisp, focused, high-contrast) -->
+  <!-- Left Eye -->
+  <circle cx="98" cy="104" r="23" fill="#FFFFFF"/>
+  <circle cx="99" cy="104" r="12.5" fill="#0F172A"/>
+  <circle cx="104" cy="99" r="4.5" fill="#FFFFFF"/>
+  <circle cx="94" cy="109" r="2" fill="#7DD3FC"/>
+
+  <!-- Right Eye -->
+  <circle cx="158" cy="104" r="23" fill="#FFFFFF"/>
+  <circle cx="157" cy="104" r="12.5" fill="#0F172A"/>
+  <circle cx="162" cy="99" r="4.5" fill="#FFFFFF"/>
+  <circle cx="152" cy="109" r="2" fill="#7DD3FC"/>
+
+  <!-- Geometric Beak -->
+  <path d="M 128 112 Q 137 121 135 126 L 130 136 Q 128 139 126 136 L 121 126 Q 119 121 128 112 Z"
+        fill="url(#beakLight)"/>
+
+  <!-- Integrated FileFeed Chest Card (folded-corner file + live feed arcs + heatmap origin) -->
+  <g filter="url(#cardShadowLight)">
+    <path d="M 99 146 L 149 146 L 168 165 L 168 197 A 11 11 0 0 1 157 208 L 99 208 A 11 11 0 0 1 88 197 L 88 157 A 11 11 0 0 1 99 146 Z"
+          fill="url(#fileCardLight)"/>
+    <!-- Folded dog-ear corner -->
+    <path d="M 149 146 L 168 165 L 155 165 A 6 6 0 0 1 149 159 Z" fill="url(#fileFoldLight)"/>
+  </g>
+
+  <!-- Feed Waves & Emerald Heatmap Origin inside Chest File -->
+  <path d="M 104 159 A 34 34 0 0 1 138 193"
+        stroke="url(#feedOuterLight)" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M 104 173 A 20 20 0 0 1 124 193"
+        stroke="url(#feedInnerLight)" stroke-width="7.5" stroke-linecap="round"/>
+  <rect x="99.5" y="184.5" width="13" height="13" rx="3.5" fill="#10B981"/>
+</svg>

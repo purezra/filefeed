@@ -1,16 +1,25 @@
 package main
 
 import (
+	_ "embed"
 	"log"
 
 	"github.com/egoist/mygo"
 )
 
+// 窗口与任务栏图标跟随系统深浅色切换；exe 自身的图标由 resources/icon.png 固定为亮色。
+
+//go:embed assets/icon-owl-light.png
+var lightWindowIcon []byte
+
+//go:embed assets/icon-owl-dark.png
+var darkWindowIcon []byte
+
 func main() {
 	mygo.Bind(Service{})
 
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:           "FileFeed",
 			TitleBarStyle:   mygo.TitleBarHidden,
 			TitleBarHeight:  40,
@@ -21,8 +30,19 @@ func main() {
 			BackgroundColor: "light-dark(#f4f6f9, #0e1014)",
 			URL:             "/",
 		})
+		applyWindowIcon(win)
+		mygo.Theme.OnUpdated(func() { applyWindowIcon(win) })
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// applyWindowIcon 按当前外观选亮色或暗色图标，系统主题变化时由 Theme.OnUpdated 再次调用。
+func applyWindowIcon(win *mygo.Window) {
+	icon := lightWindowIcon
+	if mygo.Theme.IsDark() {
+		icon = darkWindowIcon
+	}
+	_ = win.SetIcon(icon)
 }

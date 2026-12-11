@@ -109,8 +109,9 @@ header {
   padding-inline-end: var(--mygo-titlebar-inset-right, 0px);
 }
 
-.brand { display: flex; align-items: baseline; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-title); }
-.brand .logo { color: var(--accent); font-size: 16px; }
+.brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-title); }
+.brand .logo { display: block; flex: none; width: 22px; height: 22px; }
+.brand .logo img { display: block; width: 100%; height: 100%; }
 .brand .sub { font-weight: 400; font-size: var(--fs-sub); color: var(--dim); }
 
 /* 筛选栏 */
