@@ -667,6 +667,38 @@ function addQuickType() {
   input.focus();
 }
 
+// ------------------------------------------------------------------ 外观
+let themeSource = "system";
+
+function prefersDark() {
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+// 手动选择优先，否则跟随系统。原生窗口外观由 Go 侧 Theme.SetSource 同步。
+function effectiveDark() {
+  if (themeSource === "dark") return true;
+  if (themeSource === "light") return false;
+  return prefersDark();
+}
+
+// 页面颜色、页头图标和开关图标都用 data-theme，不依赖 WebView 是否实时刷新
+// prefers-color-scheme；CSS 里的媒体查询只在脚本启动前做一次兑底。
+function syncTheme() {
+  const dark = effectiveDark();
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const button = $("#btn-theme");
+  const label = dark ? "切换到亮色主题" : "切换到暗色主题";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+}
+
+async function applyTheme(source: string) {
+  themeSource = await Service.setThemeSource(source);
+  syncTheme();
+  const select = document.getElementById("cfgTheme") as HTMLSelectElement | null;
+  if (select) select.value = themeSource;
+}
+
 async function openSettings() {
   const cfg = await Service.config();
   state.config = cfg;
@@ -675,6 +707,8 @@ async function openSettings() {
   $("#cfgExclude").value = cfg.exclude.join("\n");
   $("#cfgLimit").value = String(cfg.limit);
   $("#cfgRefresh").value = String(cfg.refreshSeconds);
+  themeSource = await Service.themeSource();
+  $("#cfgTheme").value = themeSource;
   quickDraft = Object.fromEntries(Object.keys(TYPE_GROUPS).map((group) => [group, [...quickTypes(group)]]));
   if (state.quickGroup) $("#cfgQuickGroup").value = state.quickGroup;
   $("#cfgQuickExt").value = "";
@@ -693,6 +727,7 @@ async function saveSettings() {
     .filter(Boolean);
   const limit = Math.max(20, Math.min(5000, parseInt($("#cfgLimit").value) || 500));
   const refreshSeconds = Number($("#cfgRefresh").value);
+  await applyTheme(($("#cfgTheme") as HTMLSelectElement).value);
   const typesChanged = exts.join("\n") !== state.config?.exts.join("\n");
   const updateActiveGroup = state.quickGroup && matchesQuickSelection(quickTypes(state.quickGroup));
 
@@ -923,6 +958,8 @@ function bind() {
   $("#btn-search").addEventListener("click", () => void runSearch());
   $("#btn-refresh").addEventListener("click", () => void runSearch());
   $("#btn-settings").addEventListener("click", () => void openSettings());
+  $("#btn-theme").addEventListener("click", () => void applyTheme(effectiveDark() ? "light" : "dark"));
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTheme);
   $("#btn-presets").addEventListener("click", openPresets);
   $("#btnSaveCfg").addEventListener("click", () => void saveSettings());
   $("#presetForm").addEventListener("submit", (event: SubmitEvent) => {
@@ -1006,6 +1043,8 @@ function bind() {
 // ------------------------------------------------------------------ 启动
 async function boot() {
   bind();
+  themeSource = await Service.themeSource();
+  syncTheme();
   const { openHeatSessions, openProjectMenu } = bindSessions(copyText, () => {
     if (Date.now() - lastSearchAt >= (state.config?.refreshSeconds ?? 0) * 1000) void runSearch(false);
   });

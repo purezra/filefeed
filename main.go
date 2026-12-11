@@ -17,6 +17,7 @@ var darkWindowIcon []byte
 
 func main() {
 	mygo.Bind(Service{})
+	mygo.Theme.SetSource(loadThemeSource())
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
@@ -31,7 +32,11 @@ func main() {
 			URL:             "/",
 		})
 		applyWindowIcon(win)
-		mygo.Theme.OnUpdated(func() { applyWindowIcon(win) })
+		mygo.Theme.OnUpdated(func() {
+			for _, open := range mygo.Windows() {
+				applyWindowIcon(open)
+			}
+		})
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

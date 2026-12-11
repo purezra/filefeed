@@ -273,4 +273,8 @@ export const Service = {
   /** Search 执行一次检索。 */
   search: bind<[SearchQuery], SearchResult>("Service.Search", (q: SearchQuery) => [q]),
   sessionCLI: bind<[], string>("Service.SessionCLI", () => []),
+  /** SetThemeSource 切换外观：窗口、页面与任务栏图标立即跟随，并记住选择。 */
+  setThemeSource: bind<[string], string>("Service.SetThemeSource", (source: string) => [source]),
+  /** ThemeSource 返回当前外观设置：system / light / dark。 */
+  themeSource: bind<[], string>("Service.ThemeSource", () => []),
 } as const;

@@ -42,11 +42,13 @@
   --r-md: 8px;
   --r-lg: 12px;
   --r-xl: 14px;
+
+  color-scheme: light;
 }
 
-/* 深色模式：跟随系统主题 */
+/* 深色模式：系统为暗色时默认生效，data-theme="light" 可覆盖 */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0e1014;
     --panel: #161920;
     --panel2: #1c2029;
@@ -61,7 +63,29 @@
     --danger-soft: #2a1a1c;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .25);
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 12px rgba(0, 0, 0, .2);
+
+    color-scheme: dark;
   }
+}
+
+/* 手动选择深色（系统为亮色时）。变量与上面的深色块保持一致 */
+:root[data-theme="dark"] {
+  --bg: #0e1014;
+  --panel: #161920;
+  --panel2: #1c2029;
+  --line: #262b36;
+  --line2: #333a49;
+  --tx: #e6e9ef;
+  --dim: #8b93a3;
+  --accent: #4f8cff;
+  --accent-soft: #1b2740;
+  --ok: #3ecf8e;
+  --danger: #ff6b6b;
+  --danger-soft: #2a1a1c;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .25);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 12px rgba(0, 0, 0, .2);
+
+  color-scheme: dark;
 }
 
 * {
@@ -112,7 +136,25 @@ header {
 .brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-title); }
 .brand .logo { display: block; flex: none; width: 22px; height: 22px; }
 .brand .logo img { display: block; width: 100%; height: 100%; }
+.brand .logo .owl-dark { display: none; }
+:root[data-theme="dark"] .brand .logo .owl-light { display: none; }
+:root[data-theme="dark"] .brand .logo .owl-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand .logo .owl-light { display: none; }
+  :root:not([data-theme="light"]) .brand .logo .owl-dark { display: block; }
+}
 .brand .sub { font-weight: 400; font-size: var(--fs-sub); color: var(--dim); }
+
+/* 外观开关：亮色下显示月亮（点击变暗），暗色下显示太阳 */
+#btn-theme { width: 28px; min-width: 28px; padding: 0; display: inline-grid; place-items: center; }
+#btn-theme svg { width: 16px; height: 16px; display: block; }
+#btn-theme .theme-sun { display: none; }
+:root[data-theme="dark"] #btn-theme .theme-sun { display: block; }
+:root[data-theme="dark"] #btn-theme .theme-moon { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #btn-theme .theme-sun { display: block; }
+  :root:not([data-theme="light"]) #btn-theme .theme-moon { display: none; }
+}
 
 /* 筛选栏 */
 .filters {
@@ -207,8 +249,8 @@ header {
 .show-heat #fileHeader > :not(.bar),
 .show-sessions .bar #status,
 .show-heat .bar #status,
-.show-sessions .bar > .btn:not(.app-about),
-.show-heat .bar > .btn:not(.app-about),
+.show-sessions .bar > .btn:not(.app-about):not(.app-theme),
+.show-heat .bar > .btn:not(.app-about):not(.app-theme),
 .show-sessions #formatNav,
 .show-heat #formatNav,
 .show-sessions #selBar,
@@ -715,6 +757,81 @@ header {
   font-size: var(--fs-label);
 }
 .chat-bubble .muted.small { display: block; margin-top: var(--sp-1); }
+
+/* ---- Markdown 正文（会话预览） ---- */
+.chat-bubble .md { min-width: 0; }
+.chat-bubble .md > :first-child { margin-top: 0; }
+.chat-bubble .md > :last-child { margin-bottom: 0; }
+.chat-bubble .md p { margin: 0 0 var(--sp-2); white-space: normal; }
+.chat-bubble .md h1,
+.chat-bubble .md h2,
+.chat-bubble .md h3,
+.chat-bubble .md h4,
+.chat-bubble .md h5,
+.chat-bubble .md h6 { margin: var(--sp-3) 0 var(--sp-2); font-weight: 600; line-height: 1.4; }
+.chat-bubble .md h1 { font-size: 16px; }
+.chat-bubble .md h2 { font-size: 15px; }
+.chat-bubble .md h3 { font-size: 14px; }
+.chat-bubble .md h4,
+.chat-bubble .md h5,
+.chat-bubble .md h6 { font-size: 13px; }
+.chat-bubble .md ul,
+.chat-bubble .md ol { margin: 0 0 var(--sp-2); padding-inline-start: 20px; }
+.chat-bubble .md li { margin: 2px 0; }
+.chat-bubble .md li > p { margin: 0; }
+.chat-bubble .md blockquote {
+  margin: 0 0 var(--sp-2);
+  padding: 2px var(--sp-2);
+  border-left: 3px solid var(--line2);
+  color: var(--dim);
+}
+.chat-bubble .md code {
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: .92em;
+  overflow-wrap: anywhere;
+}
+.chat-bubble .md pre {
+  position: relative;
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  overflow-x: auto;
+}
+.chat-bubble .md pre[data-lang] { padding-top: 22px; }
+.chat-bubble .md pre[data-lang]::before {
+  content: attr(data-lang);
+  position: absolute;
+  inset: 6px auto auto var(--sp-3);
+  color: var(--dim);
+  font-size: var(--fs-label);
+}
+.chat-bubble .md pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  white-space: pre;
+}
+.chat-bubble .md a { color: var(--accent); text-decoration: none; }
+.chat-bubble .md a:hover { text-decoration: underline; }
+.chat-bubble .md hr { margin: var(--sp-3) 0; border: 0; border-top: 1px solid var(--line); }
+.chat-bubble .md table {
+  display: block;
+  max-width: 100%;
+  margin: 0 0 var(--sp-2);
+  border-collapse: collapse;
+  overflow-x: auto;
+}
+.chat-bubble .md th,
+.chat-bubble .md td { padding: 4px 8px; border: 1px solid var(--line); text-align: left; }
+.chat-bubble .md th { background: var(--panel); font-weight: 600; }
+.chat-bubble .md strong { font-weight: 600; }
 #closeSessionDetail { display: none; }
 
 @media (max-width: 800px) {

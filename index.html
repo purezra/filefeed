@@ -10,10 +10,10 @@
     <header id="fileHeader">
       <div class="bar">
         <div class="brand">
-          <picture class="logo" aria-hidden="true">
-            <source srcset="./src/filefeed-owl-dark.svg" media="(prefers-color-scheme: dark)" />
-            <img src="./src/filefeed-owl-light.svg" alt="" width="22" height="22" />
-          </picture>
+          <span class="logo" aria-hidden="true">
+            <img class="owl-light" src="./src/filefeed-owl-light.svg" alt="" width="22" height="22" />
+            <img class="owl-dark" src="./src/filefeed-owl-dark.svg" alt="" width="22" height="22" />
+          </span>
           <span>FileFeed</span>
         </div>
         <nav class="seg app-pages" aria-label="页面">
@@ -24,6 +24,15 @@
         <span class="muted small" id="status">就绪</span>
         <div class="grow"></div>
         <button class="btn ghost app-about" id="showAbout" type="button" aria-haspopup="dialog">关于</button>
+        <button class="btn ghost app-theme" id="btn-theme" type="button" title="切换到暗色主题" aria-label="切换到暗色主题">
+          <svg class="theme-moon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M13.4 10.1A5.8 5.8 0 0 1 5.9 2.6a5.6 5.6 0 1 0 7.5 7.5Z" />
+          </svg>
+          <svg class="theme-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="3.1" />
+            <path d="M8 1.3v1.5M8 13.2v1.5M1.3 8h1.5M13.2 8h1.5M3.3 3.3l1.1 1.1M11.6 11.6l1.1 1.1M12.7 3.3l-1.1 1.1M4.4 11.6l-1.1 1.1" />
+          </svg>
+        </button>
         <button class="btn ghost" id="btn-settings">设置</button>
         <button class="btn ghost" id="btn-refresh" title="重新搜索（Ctrl+R）">刷新</button>
         <button class="btn primary" id="btn-search">搜索</button>
@@ -489,6 +498,14 @@ ff export --project "C:\projects\example" --days 3 --output "D:\project.zip"</pr
               <option value="15">15 秒</option>
               <option value="30">30 秒</option>
               <option value="60" selected>60 秒</option>
+            </select>
+          </div>
+          <div>
+            <label for="cfgTheme">外观</label>
+            <select id="cfgTheme" class="input sel">
+              <option value="system">跟随系统</option>
+              <option value="light">亮色</option>
+              <option value="dark">暗色</option>
             </select>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { Service, type AgentSession, type AgentPart, type AgentDateRange, type AgentQuickIndex } from "./mygo";
+import { renderMarkdown } from "./markdown";
 import { agentIcons } from "./agent-icons";
 import cindyIcon from "./cindy.png";
 import ompIcon from "./omp.png";
@@ -181,6 +182,13 @@ function askedText(raw: string) {
 
 const detailLevelNames = ["完整", "过程", "问答", "纯净"];
 
+// markdownBody 把一段正文按 Markdown 渲染成气泡内容。
+function markdownBody(text: string) {
+  const body = node("div", "", "md");
+  body.append(renderMarkdown(text));
+  return body;
+}
+
 function readingPart(part: AgentPart, pure: boolean) {
   if (pure && part.kind === "image") return;
   if ((part.role !== "user" && part.role !== "assistant") || (part.kind !== "text" && part.kind !== "image")) return;
@@ -194,11 +202,11 @@ function readingPart(part: AgentPart, pure: boolean) {
     if (!text) return;
     if (!pure && parsed.sender) bubble.append(node("span", parsed.sender, "chat-sender"));
     if (!pure && parsed.quote) bubble.append(node("blockquote", parsed.quote, "chat-quote"));
-    bubble.append(node("p", text));
+    bubble.append(markdownBody(text));
   } else {
     const text = pure ? stripSystemBlocks(part.text) : part.text.trim();
     if (!text) return;
-    bubble.append(node("p", text));
+    bubble.append(markdownBody(text));
   }
   if (!bubble.childElementCount) return;
   if (part.cut) bubble.append(node("span", `… 另有 ${number.format(part.cut)} 字符`, "muted small"));

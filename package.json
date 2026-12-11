@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.1",
     "mygo-runtime": "^0.10.0"
   },
   "devDependencies": {

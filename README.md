@@ -57,7 +57,8 @@ FileFeed 把两件互不相干、但都围绕「时间」的事情放在一个�
 ### 首次打开
 
 应用启动后默认进入「Agent 会话」，通过顶部分段按钮切换「文件看板 / Agent 会话 / 热力图」。
-「设置」里可以调整扩展名、排除路径、每个类型的结果上限与自动刷新间隔。
+「设置」里可以调整扩展名、排除路径、每个类型的结果上限、自动刷新间隔与外观。
+顶部右侧的月亮 / 太阳按钮可在亮色与暗色之间一键切换；设置里的「外观」可选「跟随系统 / 亮色 / 暗色」，选择会记住，窗口标题栏与任务栏图标也会同步。
 
 ## 文件看板
 
@@ -118,6 +119,7 @@ Cindy 还可细分来源：自动化、电脑端、Telegram Bot 私聊、Telegra
 ### 浏览与搜索
 
 - 默认按最近活跃时间排序，可切换升序/降序。
+- 右侧正文按 Markdown 渲染：标题、列表、表格、代码块与链接都按阅读样式显示；图片不加载，链接在系统浏览器打开。
 - 搜索覆盖标题、项目目录、渠道、话题和会话 ID 等字段。
 - 按渠道分类时，Telegram 群按「群 → 话题 → 会话」展开；群标题显示命中的话题数与本地已识别的话题总数。
 - 话题名只存在于 Telegram 界面时，可在 `%LOCALAPPDATA%\FileFeed\AgentTopics.json` 补充，键为 `<chat_id>#<话题 ID>`。
@@ -256,6 +258,7 @@ npm run typecheck
 .
 ├── main.go                  # MyGo 窗口入口
 ├── service.go               # 文件检索、配置、方案、批量操作（绑定到前端）
+├── theme.go                 # 外观偏好（system/light/dark）的读取与切换
 ├── es.go                    # 调用 es.exe，rc:/dm: 粗筛
 ├── media.go                 # 图片/视频属性读取（MediaInfo + purego）
 ├── ctime_windows.go         # Windows 创建时间
@@ -270,6 +273,7 @@ npm run typecheck
 │   ├── main.ts              # 文件看板
 │   ├── agent-sessions.ts    # 会话浏览、导出、归档、热力图联动
 │   ├── heatmap.ts           # 热力图看板
+│   ├── markdown.ts          # 会话正文的 Markdown 渲染与净化
 │   ├── filefeed-owl-light.svg / filefeed-owl-dark.svg   # 页头图标（跟随主题）
 │   ├── mygo.ts              # 由 mygo generate 生成，勿手改
 │   └── style.css
@@ -323,4 +327,5 @@ npm run typecheck
 - 媒体属性：随程序打包的 [MediaInfo 26.10](https://mediaarea.net/en/MediaInfo/Download/Windows)，许可见 [MediaInfo-LICENSE.html](resources/MediaInfo-LICENSE.html)。
 - 会话发现与解析：[Magpie v0.1.4662](https://github.com/yetone/magpie/tree/v0.1.4662)，MIT，许可见 [Magpie-LICENSE.txt](resources/Magpie-LICENSE.txt)。
 - 桌面框架：[MyGo](https://github.com/egoist/mygo)（`github.com/egoist/mygo` v0.10.0）。
+- 会话正文渲染：[marked](https://github.com/markedjs/marked)（MIT）与 [DOMPurify](https://github.com/cure53/DOMPurify)（Apache-2.0 / MPL-2.0）。
 - 本仓库自身目前未附带 LICENSE 文件；对外分发或再发布前请先与作者确认。
