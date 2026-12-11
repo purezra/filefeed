@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/filefeed-owl-dark.svg">
+  <img src="src/filefeed-owl-light.svg" width="80" height="80" alt="FileFeed 图标：衔着文件的猫头鹰">
+</picture>
+
 # FileFeed
 
 > Windows 桌面小工具：一屏看清「最近新增/改动的文件」，并把本机各 Coding Agent 的会话按时间或项目导出成干净的 Markdown。
@@ -261,18 +266,19 @@ npm run typecheck
 ├── session_skill.go         # 安装 filefeed-sessions Skill
 ├── runtime_assets.go        # 原子写入运行时组件
 ├── index.html               # 单页界面（文件看板 / 会话 / 热力图）
-├── src/                     # TypeScript 前端
+├── src/                     # TypeScript 前端与品牌图标
 │   ├── main.ts              # 文件看板
 │   ├── agent-sessions.ts    # 会话浏览、导出、归档、热力图联动
 │   ├── heatmap.ts           # 热力图看板
+│   ├── filefeed-owl-light.svg / filefeed-owl-dark.svg   # 页头图标（跟随主题）
 │   ├── mygo.ts              # 由 mygo generate 生成，勿手改
 │   └── style.css
 ├── skills/filefeed-sessions/SKILL.md   # 安装到各 Agent 的 Skill
 ├── tools/
 │   ├── build-portable.mjs   # 便携版打包
 │   └── ff/                  # 会话后端 ff.exe（Go 模块，基于 Magpie）
-├── assets/                  # es.exe、MediaInfo DLL（gzip）、便携版组件
-├── resources/               # 图标、平台构件、第三方许可
+├── assets/                  # es.exe、MediaInfo DLL（gzip）、窗口与任务栏图标
+├── resources/               # exe 图标、平台构件、第三方许可
 └── mygo.config.ts           # MyGo 构建配置
 ```
 
