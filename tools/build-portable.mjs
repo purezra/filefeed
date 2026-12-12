@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const arch = { x64: "amd64", arm64: "arm64" }[process.arch];
@@ -54,7 +54,10 @@ async function portablePacker() {
 
 const packer = await portablePacker();
 run(process.execPath, ["tools/ff/build.mjs", "--host"]);
-copyFileSync(join(root, "resources", `windows-${arch}`, "ff.exe"), join(root, "assets", "portable-ff.exe"));
+const ffBytes = readFileSync(join(root, "resources", `windows-${arch}`, "ff.exe"));
+const ffSha = createHash("sha256").update(ffBytes).digest("hex").slice(0, 16);
+writeFileSync(join(root, "assets", "portable-ff.exe.gz"), gzipSync(ffBytes, { level: 6 }));
+writeFileSync(join(root, "assets", "portable-ff.meta"), `${ffSha}:${ffBytes.length}\n`);
 const media = readFileSync(join(root, "assets", `mediainfo-${arch}.dll.gz`));
 writeFileSync(join(root, "assets", "portable-mediainfo.dll"), gunzipSync(media));
 run(process.execPath, ["node_modules/mygo-cli/bin/mygo.js", "build", "-platform", `windows/${arch}`, "-skip-installer", "-o", stage], {
@@ -63,7 +66,8 @@ run(process.execPath, ["node_modules/mygo-cli/bin/mygo.js", "build", "-platform"
   GOFLAGS: [process.env.GOFLAGS, "-tags=filefeed_portable"].filter(Boolean).join(" "),
 });
 const executable = join(stage, `windows-${arch}`, "FileFeed.exe");
-run(packer, ["--no-env", "--strip-relocs=0", "--lzma", "-9", executable]);
+// Use fast NRV compression instead of slow LZMA so cold startup decompression takes ~20ms instead of >1s.
+run(packer, ["--no-env", "--strip-relocs=0", "--best", executable]);
 run(packer, ["-t", executable]);
 
 const now = new Date();

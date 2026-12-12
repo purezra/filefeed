@@ -44,6 +44,17 @@ export interface AgentExportItem {
   folder: string;
 }
 
+export interface AgentModelUsage {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h?: number;
+  costUsd: number;
+  priced: boolean;
+}
+
 export interface AgentPart {
   role: string;
   kind: string;
@@ -76,6 +87,7 @@ export interface AgentSession {
   updated: string;
   rangeLast?: string;
   models: string[];
+  modelUsage?: AgentModelUsage[];
   size: number;
   messages: number;
   prompts?: number;
@@ -83,6 +95,12 @@ export interface AgentSession {
   input: number;
   output: number;
   cache: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  cacheWrite1h?: number;
+  costUsd?: number;
+  priced?: boolean;
+  unpriced?: number;
   readable: boolean;
   channel?: string;
   topicId?: string;
@@ -94,6 +112,17 @@ export interface AgentSession {
 export interface AgentTranscript {
   parts: AgentPart[];
   before: number;
+}
+
+export interface CatalogModelEntry {
+  id: string;
+  name: string;
+  provider: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h?: number;
 }
 
 /** Config 是持久化配置。 */
@@ -127,10 +156,24 @@ export interface HeatAgent {
   agent: string;
   chars: number;
   sessions: string[];
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  cacheWrite1h?: number;
+  costUsd?: number;
+  unpriced?: number;
+  models?: AgentModelUsage[];
 }
 
 export interface HeatDay {
   chars: number;
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  costUsd?: number;
+  unpriced?: number;
   projects: HeatProject[];
 }
 
@@ -138,6 +181,12 @@ export interface HeatProject {
   name: string;
   folder: string;
   chars: number;
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  costUsd?: number;
+  unpriced?: number;
   agents: HeatAgent[];
 }
 
@@ -165,10 +214,49 @@ export interface MediaProperties {
   durationSeconds: number;
 }
 
+export interface ModelPriceOverride {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h?: number;
+  multiplier?: number;
+}
+
 /** Preset 是保存下来的筛选方案。 */
 export interface Preset {
   name: string;
   query: SearchQuery;
+}
+
+export interface PricingConfig {
+  currency: string;
+  customFxRate: number;
+  globalMultiplier: number;
+  overrides: Record<string, ModelPriceOverride>;
+}
+
+export interface PricingState {
+  config: PricingConfig;
+  cnyPerUsd: number;
+  fxUpdatedAt?: string;
+  fxStale: boolean;
+  catalogUpdatedAt?: string;
+  catalogCount: number;
+  models: Record<string, ResolvedModelPrice>;
+}
+
+export interface ResolvedModelPrice {
+  model: string;
+  displayName?: string;
+  source: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h?: number;
+  multiplier: number;
+  priced: boolean;
 }
 
 /** SearchQuery 是一次检索的全部条件，前端整包传过来。 */
@@ -241,8 +329,11 @@ export const Service = {
   agentHeatmap: bind<[string, string], Heatmap>("Service.AgentHeatmap", (from: string, to: string) => [from, to]),
   agentQuickIndex: bind<[boolean], AgentQuickIndex>("Service.AgentQuickIndex", (projects: boolean) => [projects]),
   agentSessions: bind<[], AgentSession[]>("Service.AgentSessions", () => []),
+  agentSessionsFresh: bind<[], AgentSession[]>("Service.AgentSessionsFresh", () => []),
   agentTranscript: bind<[string, boolean, AgentDateRange, number], AgentTranscript>("Service.AgentTranscript", (key: string, clean: boolean, dates: AgentDateRange, before: number) => [key, clean, dates, before]),
+  cachedAgentQuickIndex: bind<[boolean], AgentQuickIndex>("Service.CachedAgentQuickIndex", (projects: boolean) => [projects]),
   cachedAgentSessions: bind<[], AgentSession[]>("Service.CachedAgentSessions", () => []),
+  cachedPricingState: bind<[], PricingState>("Service.CachedPricingState", () => []),
   /** Config 返回当前配置（文件不存在时返回默认值）。 */
   config: bind<[], Config>("Service.Config", () => []),
   /**
@@ -265,16 +356,20 @@ export const Service = {
    * 注意：不能给 GUI 子进程设 HideWindow，否则打开的程序窗口会是隐藏的。
    */
   open: bind<[string], string>("Service.Open", (path: string) => [path]),
+  pricingState: bind<[], PricingState>("Service.PricingState", () => []),
   /** Reveal 在资源管理器里选中该文件。 */
   reveal: bind<[string], string>("Service.Reveal", (path: string) => [path]),
   saveAgentArchive: bind<[string, string], AgentArchive>("Service.SaveAgentArchive", (agent: string, date: string) => [agent, date]),
   /** SaveConfig 写回配置。 */
   saveConfig: bind<[Config], Config>("Service.SaveConfig", (cfg: Config) => [cfg]),
+  savePricingConfig: bind<[PricingConfig], PricingState>("Service.SavePricingConfig", (cfg: PricingConfig) => [cfg]),
   /** Search 执行一次检索。 */
   search: bind<[SearchQuery], SearchResult>("Service.Search", (q: SearchQuery) => [q]),
+  searchCatalogModels: bind<[string], CatalogModelEntry[]>("Service.SearchCatalogModels", (query: string) => [query]),
   sessionCLI: bind<[], string>("Service.SessionCLI", () => []),
   /** SetThemeSource 切换外观：窗口、页面与任务栏图标立即跟随，并记住选择。 */
   setThemeSource: bind<[string], string>("Service.SetThemeSource", (source: string) => [source]),
+  syncModelCatalog: bind<[], PricingState>("Service.SyncModelCatalog", () => []),
   /** ThemeSource 返回当前外观设置：system / light / dark。 */
   themeSource: bind<[], string>("Service.ThemeSource", () => []),
 } as const;

@@ -1,6 +1,18 @@
 import { Service, type AgentSession, type AgentPart, type AgentDateRange, type AgentQuickIndex } from "./mygo";
 import { renderMarkdown } from "./markdown";
 import { agentIcons } from "./agent-icons";
+import {
+  computeSessionCost,
+  formatCost,
+  formatDualCost,
+  formatTokens,
+  formatUnitPrice,
+  getCurrency,
+  onPricingChanged,
+  openPricingModal,
+  setPricingSessions,
+  toggleCurrency,
+} from "./pricing";
 import cindyIcon from "./cindy.png";
 import ompIcon from "./omp.png";
 import openaiIcon from "./icons/openai.svg?raw";
@@ -214,6 +226,15 @@ function readingPart(part: AgentPart, pure: boolean) {
   return row;
 }
 
+export interface ProjectMenuOptions {
+  folder: string;
+  projectName?: string;
+  fromHeat: boolean;
+  agent?: string;
+  dates?: AgentDateRange;
+  highlightTarget?: HTMLElement;
+}
+
 export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFiles: () => void) {
   const page = byId("sessionPage");
   const filesButton = byId<HTMLButtonElement>("showFiles");
@@ -228,8 +249,13 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   const quickProjectZipLayout = byId<HTMLSelectElement>("quickProjectZipLayout");
   const quickResults = byId("quickProjectResults");
   const quickMenu = byId("quickProjectMenu");
+  const quickMenuTitle = byId("quickProjectMenuTitle");
   const quickExportAll = byId<HTMLButtonElement>("quickProjectExportAll");
   const quickExportFlat = byId<HTMLButtonElement>("quickProjectExportFlat");
+  const quickExportRange = byId<HTMLButtonElement>("quickProjectExportRange");
+  const sessionCurrencyBtn = byId<HTMLButtonElement>("sessionCurrencyBtn");
+  const openPricingBtn = byId<HTMLButtonElement>("openPricingBtn");
+  let menuHighlightEl: HTMLElement | undefined;
   const heatExportStatus = byId("heatExportStatus");
   const heatExportFeedback = byId("heatExportFeedback");
   const showHeatExport = byId<HTMLButtonElement>("showHeatExport");
@@ -345,6 +371,101 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     }
   }
 
+  function renderSelectedBilling(row: AgentSession) {
+    const cost = computeSessionCost(row);
+    const bar = byId("sessionCostBar");
+    bar.replaceChildren();
+    if (cost.hasTokens) {
+      bar.classList.remove("hide");
+      const costPill = node("span", "", `cost-chip ${cost.costUsd > 0 ? "priced" : "unpriced"}`);
+      if (cost.costUsd > 0) {
+        costPill.textContent = `预估 ${formatCost(cost.costUsd)}`;
+        costPill.title = formatDualCost(cost.costUsd);
+      } else if (cost.unpriced > 0) {
+        costPill.textContent = "未定价";
+      } else {
+        costPill.textContent = `${formatCost(0)} (免费)`;
+      }
+      bar.append(costPill);
+      if (cost.costUsd > 0 && cost.unpriced > 0) {
+        bar.append(node("span", `含 ${cost.unpriced} 个未定价模型`, "cost-chip unpriced"));
+      }
+      bar.append(
+        node("span", `输入 ${formatTokens(cost.input)}`, "cost-stat"),
+        node("span", `输出 ${formatTokens(cost.output)}`, "cost-stat"),
+      );
+      if (cost.cacheRead > 0 || cost.cacheWrite > 0) {
+        bar.append(node("span", `缓存读 ${formatTokens(cost.cacheRead)} · 写 ${formatTokens(cost.cacheWrite)}`, "cost-stat"));
+      } else if (row.cache > 0) {
+        bar.append(node("span", `缓存 ${formatTokens(row.cache)}`, "cost-stat"));
+      }
+      if (cost.cacheHitRate > 0) {
+        bar.append(node("span", `缓存命中 ${Math.round(cost.cacheHitRate * 100)}%`, "cost-stat hit"));
+      }
+      if (cost.unpriced > 0) {
+        const unpricedModel = cost.models.find((m) => !m.priced)?.model ?? row.models[0];
+        const fixBtn = node("button", "设置单价", "btn tiny ghost cost-fix-btn");
+        fixBtn.type = "button";
+        fixBtn.onclick = () => openPricingModal(unpricedModel);
+        bar.append(fixBtn);
+      }
+    } else {
+      bar.classList.add("hide");
+    }
+
+    const meta = byId("sessionMeta");
+    meta.replaceChildren();
+    for (const [label, value] of [
+      ["会话 ID", row.id], ["话题", row.topic], ["话题 ID", row.topicId], ["工作目录", row.folder], ["源文件", row.path], ["模型", row.models.join("、")],
+      ["开始时间", dateTime(row.started)], ["最后活动", dateTime(row.updated)],
+      ["消息数", row.messages ? number.format(row.messages) : ""],
+      ["源文件大小", row.size ? `${number.format(row.size)} 字节` : ""],
+      ["预估费用", cost.hasTokens ? (cost.costUsd > 0 ? formatDualCost(cost.costUsd) + (cost.unpriced ? `（另有 ${cost.unpriced} 个模型未定价）` : "") : (cost.unpriced ? "未定价" : formatDualCost(0))) : ""],
+      ["Token", `输入 ${number.format(row.input)} · 输出 ${number.format(row.output)} · 缓存 ${number.format(row.cache)}`],
+    ]) {
+      if (value) meta.append(node("dt", label), node("dd", value));
+    }
+
+    const breakdown = byId("sessionModelBreakdown");
+    breakdown.replaceChildren();
+    if (cost.models.length > 0) {
+      breakdown.classList.remove("hide");
+      const table = node("table", "", "pricing-table compact");
+      const thead = document.createElement("thead");
+      thead.innerHTML = `<tr><th>模型</th><th class="num">输入</th><th class="num">输出</th><th class="num">缓存读/写</th><th class="num">单价 ($/M)</th><th class="num">费用</th></tr>`;
+      const tbody = document.createElement("tbody");
+      for (const m of cost.models) {
+        const tr = document.createElement("tr");
+        const modelTd = document.createElement("td");
+        modelTd.append(node("span", m.model, "pricing-model-id"));
+        const priceTd = node("td", m.priced ? `${formatUnitPrice(m.resolved.input)} / ${formatUnitPrice(m.resolved.output)}` : "未定价", "num small muted");
+        const costTd = node("td", "", "num");
+        if (m.priced) {
+          costTd.textContent = formatCost(m.costUsd);
+          costTd.title = formatDualCost(m.costUsd);
+        } else {
+          const btn = node("button", "设单价", "btn tiny ghost");
+          btn.type = "button";
+          btn.onclick = () => openPricingModal(m.model);
+          costTd.append(btn);
+        }
+        tr.append(
+          modelTd,
+          node("td", formatTokens(m.input), "num"),
+          node("td", formatTokens(m.output), "num"),
+          node("td", `${formatTokens(m.cacheRead)} / ${formatTokens(m.cacheWrite)}`, "num"),
+          priceTd,
+          costTd,
+        );
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      breakdown.append(table);
+    } else {
+      breakdown.classList.add("hide");
+    }
+  }
+
   function select(row?: AgentSession, focus = false) {
     selected = row;
     selectedGroup = undefined;
@@ -359,17 +480,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     if (!row) return;
     title.textContent = sessionTitle(row);
     byId("sessionDetailAgent").textContent = agentName(row.agent);
-    const meta = byId("sessionMeta");
-    meta.replaceChildren();
-    for (const [label, value] of [
-      ["会话 ID", row.id], ["话题", row.topic], ["话题 ID", row.topicId], ["工作目录", row.folder], ["源文件", row.path], ["模型", row.models.join("、")],
-      ["开始时间", dateTime(row.started)], ["最后活动", dateTime(row.updated)],
-      ["消息数", row.messages ? number.format(row.messages) : ""],
-      ["源文件大小", row.size ? `${number.format(row.size)} 字节` : ""],
-      ["Token", `输入 ${number.format(row.input)} · 输出 ${number.format(row.output)} · 缓存 ${number.format(row.cache)}`],
-    ]) {
-      if (value) meta.append(node("dt", label), node("dd", value));
-    }
+    renderSelectedBilling(row);
     sourceButton.disabled = !row.path;
     exportButton.disabled = !row.readable || exporting;
     byId("sessionMeta").parentElement!.removeAttribute("open");
@@ -444,7 +555,24 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     const timestamp = row.rangeLast || row.updated || row.started;
     const summary = [agentName(row.agent), row.scheduled && "自动化", row.channel, row.topic, dateTime(timestamp), row.models[0], messageSummary(row)];
     const body = node("span", "", "session-row-body");
-    body.append(node("strong", sessionTitle(row)), node("span", summary.filter(Boolean).join(" · "), "muted small"));
+    const topLine = node("span", "", "session-row-top");
+    topLine.append(node("strong", sessionTitle(row)));
+    const cost = computeSessionCost(row);
+    if (cost.hasTokens) {
+      const badge = node("span", "", `session-cost-pill${cost.costUsd > 0 ? "" : cost.unpriced > 0 ? " unpriced" : " free"}`);
+      if (cost.costUsd > 0) {
+        badge.textContent = formatCost(cost.costUsd);
+        badge.title = `${formatDualCost(cost.costUsd)} · ${formatTokens(cost.totalTokens)} tokens`;
+      } else if (cost.unpriced > 0) {
+        badge.textContent = "未定价";
+        badge.title = `${formatTokens(cost.totalTokens)} tokens（模型未配置单价）`;
+      } else {
+        badge.textContent = formatCost(0);
+        badge.title = `免费模型 · ${formatTokens(cost.totalTokens)} tokens`;
+      }
+      topLine.append(badge);
+    }
+    body.append(topLine, node("span", summary.filter(Boolean).join(" · "), "muted small"));
     if (agent.value === "all") {
       item.classList.add("has-agent");
       item.append(agentLogo(row.agent), body);
@@ -458,7 +586,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   function filteredRows() {
     const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!agent.value) return [];
-    return ((dateMode ? dateRows : rows) ?? []).filter((row) => {
+    const matched = ((dateMode ? dateRows : rows) ?? []).filter((row) => {
       if (agent.value !== "all" && row.agent !== agent.value) return false;
       if (heatScope && !heatScope.keys.has(row.key)) return false;
       if (agent.value === "cindy" && origin.value) {
@@ -469,7 +597,11 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       if (!words.length) return true;
       const haystack = `${sessionTitle(row)}\n${row.title}\n${row.folder}\n${row.project ?? ""}\n${row.channel ?? ""}\n${row.topic ?? ""}\n${row.topicId ?? ""}\n${row.scheduled ? "自动化" : ""}\n${row.id}\n${agentName(row.agent)}\n${row.models.join(" ")}`.toLowerCase();
       return words.every((word) => haystack.includes(word));
-    }).sort((a, b) => timeOrder(stamp(a), stamp(b)));
+    });
+    if (order.value === "cost-desc") {
+      return matched.sort((a, b) => computeSessionCost(b).costUsd - computeSessionCost(a).costUsd || stamp(b) - stamp(a));
+    }
+    return matched.sort((a, b) => timeOrder(stamp(a), stamp(b)));
   }
 
   const byChannel = () => !heatScope && agent.value === "cindy" && classify.checked;
@@ -780,8 +912,15 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       if (group) group.push(row);
       else groups.set(key, [row]);
     }
-    const ordered = [...groups].sort(([a], [b]) => timeOrder(latest.get(a)!, latest.get(b)!) || a.localeCompare(b, "zh"));
-    list.replaceChildren();
+    const ordered = [...groups].sort(([a, itemsA], [b, itemsB]) => {
+      if (order.value === "cost-desc") {
+        const ca = itemsA.reduce((sum, r) => sum + computeSessionCost(r).costUsd, 0);
+        const cb = itemsB.reduce((sum, r) => sum + computeSessionCost(r).costUsd, 0);
+        if (ca !== cb) return cb - ca;
+      }
+      return timeOrder(latest.get(a)!, latest.get(b)!) || a.localeCompare(b, "zh");
+    });
+    const listFrag = document.createDocumentFragment();
     let remaining = limit;
     let shown = 0;
     for (const [groupKey, items] of ordered) {
@@ -821,9 +960,16 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
         ? topicsFound.size === allTopics.size ? `${number.format(allTopics.size)} 个话题`
           : `${number.format(topicsFound.size)} / ${number.format(allTopics.size)} 个话题`
         : "";
+      const groupCostUsd = items.reduce((sum, r) => sum + computeSessionCost(r).costUsd, 0);
       const groupCount = node("span", topicCount || sessions, "session-group-count");
       groupCount.title = `${sessions} 个匹配会话`;
-      heading.append(main, groupCount, download);
+      if (groupCostUsd > 0) {
+        const costBadge = node("span", formatCost(groupCostUsd), "session-group-cost");
+        costBadge.title = `分组预估费用 ${formatDualCost(groupCostUsd)}`;
+        heading.append(main, costBadge, groupCount, download);
+      } else {
+        heading.append(main, groupCount, download);
+      }
       panel.append(heading);
       const topics = new Map<string, AgentSession[]>();
       let hasTopics = false;
@@ -849,12 +995,25 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       } else {
         for (const row of group) panel.append(rowNode(row));
       }
-      list.append(panel);
+      listFrag.append(panel);
     }
+    list.replaceChildren(listFrag);
     more.classList.toggle("hide", matches.length <= shown);
     const skipped = dateMode && dateSkipped ? ` · ${number.format(dateSkipped)} 个会话读取失败` : "";
+    let totalCostUsd = 0;
+    let totalTokens = 0;
+    let unpricedSessions = 0;
+    for (const r of matches) {
+      const c = computeSessionCost(r);
+      totalCostUsd += c.costUsd;
+      totalTokens += c.totalTokens;
+      if (c.unpriced > 0) unpricedSessions++;
+    }
+    const costSummary = totalCostUsd > 0
+      ? ` · 预估 ${formatCost(totalCostUsd)}（${formatTokens(totalTokens)} tok${unpricedSessions ? `，${number.format(unpricedSessions)} 个含未定价模型` : ""}）`
+      : totalTokens > 0 ? ` · ${formatTokens(totalTokens)} tok` : "";
     count.textContent = (dateMode ? appliedDates : rows && picking)
-      ? `显示 ${number.format(shown)} / ${number.format(matches.length)} 个会话${skipped}` : "";
+      ? `显示 ${number.format(shown)} / ${number.format(matches.length)} 个会话${costSummary}${skipped}` : "";
     if (heatScope) count.textContent = `${heatScope.project} · ${heatScope.label} · ${count.textContent}`;
     if (!matches.length) {
       const empty = listError || (!rows ? "正在查找本地会话…"
@@ -1038,6 +1197,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
 
   function applyRows(current: AgentSession[]) {
     rows = current;
+    setPricingSessions(current);
     const counts = new Map<string, number>();
     for (const row of current) counts.set(row.agent, (counts.get(row.agent) ?? 0) + 1);
     const previous = agent.value;
@@ -1050,7 +1210,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     render();
   }
 
-  async function refresh() {
+  async function refresh(fresh = false) {
     if (refreshButton.disabled) return;
     refreshButton.disabled = true;
     count.textContent = "正在扫描本地会话…";
@@ -1065,7 +1225,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
           // A fresh scan can still populate the list if the cache is unavailable.
         }
       }
-      const current = await Service.agentSessions();
+      const current = fresh ? await Service.agentSessionsFresh() : await Service.agentSessions();
       applyRows(current ?? []);
       if (calendarMode) await loadCalendar(calendarMonth);
       else if (dateMode && appliedDates) await findDates();
@@ -1155,7 +1315,12 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
         quickProject = project.folder;
         updateQuickSubmit();
       };
-      button.oncontextmenu = (event) => openProjectMenu(event, project.folder, false);
+      button.oncontextmenu = (event) => openProjectMenu(event, {
+        folder: project.folder,
+        projectName: project.name,
+        fromHeat: false,
+        highlightTarget: button,
+      });
       if (score > bestScore) {
         bestProject = button;
         bestScore = score;
@@ -1192,13 +1357,25 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   function warmBrowse() {
     if (rows || refreshButton.disabled) return;
     requestIdleCallback(() => {
-      if (mode === "project" && !rows) void refresh();
-    }, { timeout: 400 });
+      if (!rows) void refresh(false);
+    }, { timeout: 600 });
   }
 
   async function loadQuickIndex(view: "date" | "project") {
     if (quickLoading[view] || Date.now() - quickLoadedAt[view] < 30_000) return;
     quickLoading[view] = true;
+    // Render instantly from disk cache before refreshing fresh data in background.
+    if ((view === "date" && !quickIndex) || (view === "project" && !projectIndex)) {
+      try {
+        const cached = await Service.cachedAgentQuickIndex(view === "project");
+        if (cached && (Object.keys(cached.agents ?? {}).length || cached.projects?.length)) {
+          if (view === "project") projectIndex = cached;
+          quickIndex = cached;
+          renderQuickAgents();
+          if (mode === "project") updateProjects();
+        }
+      } catch { /* ignore cache miss */ }
+    }
     if (view === "project" && !projectIndex) updateProjects();
     try {
       const index = await Service.agentQuickIndex(view === "project");
@@ -1212,9 +1389,10 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
       quickLoading[view] = false;
       if (mode === "project") {
         updateProjects();
-        if (quickIndex) warmBrowse();
+      } else {
+        updateQuickSubmit();
       }
-      else updateQuickSubmit();
+      if (quickIndex) warmBrowse();
     }
   }
 
@@ -1296,28 +1474,77 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     if (dates) void exportQuick(project, quickAgent, dates, project ? quickProjectZipLayout.value : "");
   };
 
-  function openProjectMenu(event: MouseEvent, project: string, fromHeat: boolean) {
+  function clearMenuHighlight() {
+    menuHighlightEl?.classList.remove("context-active");
+    menuHighlightEl = undefined;
+  }
+
+  quickMenu.addEventListener("toggle", (event) => {
+    if ((event as ToggleEvent).newState === "closed") clearMenuHighlight();
+  });
+
+  function openProjectMenu(event: MouseEvent, opts: ProjectMenuOptions) {
     event.preventDefault();
+    event.stopPropagation();
     if (exporting) return;
+    clearMenuHighlight();
+    const { folder, fromHeat, dates } = opts;
+    const targetAgent = opts.agent && opts.agent !== "all" ? opts.agent : "all";
+    const isSingleAgent = targetAgent !== "all";
+    const projTitle = opts.projectName || groupTitle(folder);
+    const labelBase = isSingleAgent ? `${projTitle}-${agentName(targetAgent)}` : projTitle;
+
     const card = event.currentTarget as HTMLElement;
-    const anchor = (event.target as HTMLElement).closest("button") ?? card;
+    const anchor = opts.highlightTarget ?? (event.target as HTMLElement).closest("button") ?? card;
+    menuHighlightEl = anchor;
+    anchor.classList.add("context-active");
     anchor.focus({ preventScroll: true });
     const rect = anchor.getBoundingClientRect();
     const x = event.clientX || rect.left;
     const y = event.clientY || rect.bottom;
-    for (const [button, zipLayout] of [[quickExportAll, "agent"], [quickExportFlat, "flat"]] as const) {
-      button.onclick = () => {
+
+    quickMenuTitle.replaceChildren();
+    if (isSingleAgent) {
+      quickMenuTitle.append(
+        agentLogo(targetAgent),
+        node("span", `导出「${projTitle}」· ${agentName(targetAgent)} 对话`),
+      );
+      quickExportFlat.textContent = "导出该 Agent 全部历史（纯净 ZIP）";
+      quickExportAll.textContent = "按 Agent 分文件夹导出（ZIP）";
+    } else {
+      quickMenuTitle.textContent = `导出「${projTitle}」全部 Agent 对话`;
+      quickExportAll.textContent = "按 Agent 分文件夹（纯净 ZIP）";
+      quickExportFlat.textContent = "平铺到项目目录（纯净 ZIP）";
+    }
+
+    quickExportAll.onclick = () => {
+      quickMenu.hidePopover();
+      void exportQuick(folder, targetAgent, wholeSession, "agent", fromHeat, labelBase);
+    };
+    quickExportFlat.onclick = () => {
+      quickMenu.hidePopover();
+      void exportQuick(folder, targetAgent, wholeSession, "flat", fromHeat, labelBase);
+    };
+
+    const hasRange = !!(dates && (dates.from || dates.to));
+    quickExportRange.classList.toggle("hide", !hasRange);
+    if (hasRange && dates) {
+      quickExportRange.textContent = isSingleAgent
+        ? `仅导出当前时间段（${dateLabel(dates)}）`
+        : `仅导出当前时间段全部 Agent（${dateLabel(dates)}）`;
+      quickExportRange.onclick = () => {
         quickMenu.hidePopover();
-        void exportQuick(project, "all", wholeSession, zipLayout, fromHeat);
+        void exportQuick(folder, targetAgent, dates, isSingleAgent ? "flat" : "agent", fromHeat, `${labelBase}_${dateLabel(dates)}`);
       };
     }
+
     quickMenu.showPopover();
     quickMenu.style.left = `${Math.max(6, Math.min(x, innerWidth - quickMenu.offsetWidth - 6))}px`;
     quickMenu.style.top = `${Math.max(6, Math.min(y, innerHeight - quickMenu.offsetHeight - 6))}px`;
-    quickExportAll.focus();
+    (isSingleAgent ? quickExportFlat : quickExportAll).focus();
   }
 
-  async function exportQuick(project: string, agent: string, dates: AgentDateRange, zipLayout: string, fromHeat = false) {
+  async function exportQuick(project: string, agent: string, dates: AgentDateRange, zipLayout: string, fromHeat = false, customLabel = "") {
     if (exporting) return;
     setExporting(true);
     const status = fromHeat ? heatExportFeedback : feedback;
@@ -1329,7 +1556,7 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
     } else clearFeedback();
     status.textContent = preparing;
     try {
-      const label = project ? groupTitle(project) : `Agent 会话 ${dateLabel(dates)}`;
+      const label = customLabel || (project ? groupTitle(project) : `Agent 会话 ${dateLabel(dates)}`);
       const result = await Service.exportCleanZip(project, label, agent, dates, zipLayout);
       if (!result) return;
       if (fromHeat) {
@@ -1475,7 +1702,21 @@ export function bindSessions(copy: (value: string) => Promise<boolean>, resumeFi
   dateForm.onsubmit = (event) => { event.preventDefault(); void findDates(); };
   zipDates.onclick = () => openExport(filteredRows(), agentName(agent.value), "zip");
   mergeDates.onclick = () => openExport(filteredRows(), agentName(agent.value), "markdown");
-  refreshButton.onclick = () => void refresh();
+  refreshButton.onclick = () => void refresh(true);
+  const syncCurrencyLabel = () => {
+    const cur = getCurrency();
+    sessionCurrencyBtn.textContent = cur === "CNY" ? "¥ CNY" : "$ USD";
+  };
+  syncCurrencyLabel();
+  sessionCurrencyBtn.onclick = () => void toggleCurrency();
+  openPricingBtn.onclick = () => openPricingModal();
+  onPricingChanged(() => {
+    syncCurrencyLabel();
+    if (mode === "browse" && rows) {
+      render();
+      if (selected) renderSelectedBilling(selected);
+    }
+  });
   more.onclick = () => { limit += pageSize; render(); };
   toggleAll.onclick = () => {
     const panels = Array.from(list.querySelectorAll<HTMLDetailsElement>(".session-group, .session-topic"));

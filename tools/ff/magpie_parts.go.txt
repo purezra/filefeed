@@ -278,6 +278,51 @@ func FileFeedTurns(path string) (prompts, replies int) {
 	return prompts, replies
 }
 
+// FileFeedSessionDayTokens returns per-local-day, per-model token usage already
+// parsed and cached by Magpie's session engine for s (including its subagent files).
+func FileFeedSessionDayTokens(s Session) map[string]map[string]Tokens {
+	mu.Lock()
+	defer mu.Unlock()
+	var out map[string]map[string]Tokens
+	addPath := func(path string) {
+		if path == "" {
+			return
+		}
+		st := cache[path]
+		if st == nil {
+			return
+		}
+		for date, d := range st.Days.all() {
+			if date == "" {
+				continue
+			}
+			for model, t := range d.Models.all() {
+				if t.zero() {
+					continue
+				}
+				if out == nil {
+					out = map[string]map[string]Tokens{}
+				}
+				byModel := out[date]
+				if byModel == nil {
+					byModel = map[string]Tokens{}
+					out[date] = byModel
+				}
+				cur := byModel[model]
+				cur.add(t)
+				byModel[model] = cur
+			}
+		}
+	}
+	addPath(s.Path)
+	for _, sub := range s.Subagents {
+		if sub.Path != "" && sub.Path != s.Path {
+			addPath(sub.Path)
+		}
+	}
+	return out
+}
+
 // openCodeSideParts is a Rune session's reply text. OpenCode 2 used to keep
 // it in session_message.data.content; Rune leaves that array empty and writes
 // the same parts to session_part.

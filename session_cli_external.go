@@ -2,4 +2,8 @@
 
 package main
 
-var bundledSessionCLI []byte
+var (
+	bundledSessionCLI     []byte
+	bundledSessionCLIGz   []byte
+	bundledSessionCLIMeta string
+)

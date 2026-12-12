@@ -1,6 +1,7 @@
 import { Service, type SearchQuery, type Config, type Preset, type TypeGroup, type FileItem, type ImageFilter, type VideoFilter } from "./mygo";
 import { bindSessions } from "./agent-sessions";
 import { bindHeatmap } from "./heatmap";
+import { initPricing } from "./pricing";
 
 // ------------------------------------------------------------------ 常量
 const TYPE_GROUPS: Record<string, string[]> = {
@@ -685,7 +686,9 @@ function effectiveDark() {
 // prefers-color-scheme；CSS 里的媒体查询只在脚本启动前做一次兑底。
 function syncTheme() {
   const dark = effectiveDark();
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const mode = dark ? "dark" : "light";
+  document.documentElement.dataset.theme = mode;
+  try { localStorage.setItem("filefeed.theme", mode); } catch { /* ignore */ }
   const button = $("#btn-theme");
   const label = dark ? "切换到亮色主题" : "切换到暗色主题";
   button.title = label;
@@ -1043,13 +1046,20 @@ function bind() {
 // ------------------------------------------------------------------ 启动
 async function boot() {
   bind();
-  themeSource = await Service.themeSource();
-  syncTheme();
+  // Bind interactive UI immediately without blocking on IPC round-trips.
   const { openHeatSessions, openProjectMenu } = bindSessions(copyText, () => {
     if (Date.now() - lastSearchAt >= (state.config?.refreshSeconds ?? 0) * 1000) void runSearch(false);
   });
   bindHeatmap(openHeatSessions, openProjectMenu);
-  const cfg = await Service.config();
+
+  // Fetch theme, config, and pricing cache in parallel.
+  const [source, cfg] = await Promise.all([
+    Service.themeSource(),
+    Service.config(),
+    initPricing(),
+  ]);
+  themeSource = source;
+  syncTheme();
   state.config = cfg;
   state.exts = cfg.exts;
   state.exclude = cfg.exclude;

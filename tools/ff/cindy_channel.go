@@ -5,7 +5,49 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
+
+type cachedDirNames struct {
+	mod   int64
+	names []string
+}
+
+var runtimeDirCache struct {
+	mu   sync.Mutex
+	dirs map[string]cachedDirNames
+}
+
+func readRuntimeDirNames(dir string) ([]string, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	mod := info.ModTime().UnixNano()
+	runtimeDirCache.mu.Lock()
+	if cached, ok := runtimeDirCache.dirs[dir]; ok && cached.mod == mod {
+		names := cached.names
+		runtimeDirCache.mu.Unlock()
+		return names, nil
+	}
+	runtimeDirCache.mu.Unlock()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	runtimeDirCache.mu.Lock()
+	if runtimeDirCache.dirs == nil {
+		runtimeDirCache.dirs = map[string]cachedDirNames{}
+	}
+	runtimeDirCache.dirs[dir] = cachedDirNames{mod: mod, names: names}
+	runtimeDirCache.mu.Unlock()
+	return names, nil
+}
 
 // cindyLabel is what a Cindy session says about where it came from.
 type cindyLabel struct {
@@ -188,7 +230,7 @@ func cindyTopicIDs(sessionPath, bot, chat string) map[string]bool {
 		return nil
 	}
 	runtime := filepath.Join(filepath.Dir(filepath.Dir(sessionPath)), "runtime")
-	entries, err := os.ReadDir(runtime)
+	entries, err := readRuntimeDirNames(runtime)
 	if err != nil {
 		return nil
 	}
@@ -196,8 +238,7 @@ func cindyTopicIDs(sessionPath, bot, chat string) map[string]bool {
 	prefix := group + "-"
 	hasGroupRoute := false
 	ids := map[string]bool{}
-	for _, entry := range entries {
-		name := entry.Name()
+	for _, name := range entries {
 		if name == "mcp-disclosure-"+group+".json" {
 			hasGroupRoute = true
 		}

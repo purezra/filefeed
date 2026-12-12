@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,24 @@ func (p *projectDialogue) merge(other projectDialogue) {
 	if other.Updated.After(p.Updated) {
 		p.Updated = other.Updated
 	}
+}
+
+func dbSessionStamp(s sessions.Session) string {
+	// If the session hasn't been touched in the last 2 minutes and has a known
+	// Last timestamp, its own Last + Start + token sum uniquely identifies its
+	// contents even if OTHER sessions in the same SQLite DB are updated.
+	if !s.Last.IsZero() && time.Since(s.Last) > 2*time.Minute {
+		return fmt.Sprintf("ts:%d:%d:%d:%d", s.Start.UnixNano(), s.Last.UnixNano(), s.Input+s.Output, s.CacheRead+s.CacheWrite)
+	}
+	// For recently active sessions, tie validity to the underlying DB file (+WAL).
+	dbPath := s.Path
+	if i := strings.IndexByte(dbPath, '#'); i > 0 {
+		dbPath = dbPath[:i]
+	}
+	if st := fileStamp(dbPath); st != "" {
+		return fmt.Sprintf("db:%s:%d", st, s.Last.UnixNano())
+	}
+	return ""
 }
 
 func scanProjectDialogue(s sessions.Session) projectDialogue {
@@ -61,7 +81,7 @@ func scanProjectDialogue(s sessions.Session) projectDialogue {
 		return stat, err
 	}
 	if isCindyStore(s) || s.Agent == "opencode" || s.Agent == "hermes" || s.Agent == "agy" {
-		stat, _ := read()
+		stat, _ := readKeyedMemo("project-dialogue:"+s.Agent, s.Path+"#"+s.ID, dbSessionStamp(s), read)
 		return stat
 	}
 	stat, _ := readSessionMemo("project-dialogue:"+s.Agent+":"+s.Start.UTC().Format(time.RFC3339Nano), s.Path, read)
@@ -75,20 +95,37 @@ func scanDialogue(s sessions.Session, each func(time.Time, int)) error {
 		}
 		return true
 	}
+	collect := func(fn func(func(time.Time, sessions.Part) bool) error) ([]dialogueEvent, error) {
+		var events []dialogueEvent
+		err := fn(func(at time.Time, part sessions.Part) bool {
+			if chars := dialogueChars(part); chars > 0 {
+				events = append(events, dialogueEvent{at, chars})
+			}
+			return true
+		})
+		return events, err
+	}
 	switch s.Agent {
 	case "cindy", "pi", "omp", "raft", "codex", "claude", "qoder", "qoder-cn", "grok":
 		if isCindyStore(s) {
-			return cindyStoreParts(s, emit)
+			events, err := readKeyedMemo("dialogue:cindy-db", s.Path+"#"+s.ID, dbSessionStamp(s), func() ([]dialogueEvent, error) {
+				return collect(func(cb func(time.Time, sessions.Part) bool) error { return cindyStoreParts(s, cb) })
+			})
+			for _, event := range events {
+				each(event.At, event.Chars)
+			}
+			return err
 		}
 		events, err := readSessionMemo("dialogue:"+s.Agent+":"+s.Start.UTC().Format(time.RFC3339Nano), s.Path, func() ([]dialogueEvent, error) {
-			var events []dialogueEvent
-			err := sessions.FileFeedDialogue(s, func(at time.Time, part sessions.Part) bool {
-				if chars := dialogueChars(part); chars > 0 {
-					events = append(events, dialogueEvent{at, chars})
-				}
-				return true
-			})
-			return events, err
+			return collect(func(cb func(time.Time, sessions.Part) bool) error { return sessions.FileFeedDialogue(s, cb) })
+		})
+		for _, event := range events {
+			each(event.At, event.Chars)
+		}
+		return err
+	case "opencode", "hermes", "agy":
+		events, err := readKeyedMemo("dialogue:"+s.Agent, s.Path+"#"+s.ID, dbSessionStamp(s), func() ([]dialogueEvent, error) {
+			return collect(func(cb func(time.Time, sessions.Part) bool) error { return sessions.FileFeedDialogue(s, cb) })
 		})
 		for _, event := range events {
 			each(event.At, event.Chars)
@@ -103,9 +140,12 @@ func scanDialogue(s sessions.Session, each func(time.Time, int)) error {
 // assembled by the caller in listing order.
 func scanSessions[T any](all []sessions.Managed, scan func(sessions.Session) T) []T {
 	results := make([]T, len(all))
-	jobs := make(chan int)
+	if len(all) == 0 {
+		return results
+	}
+	jobs := make(chan int, min(len(all), 64))
 	var workers sync.WaitGroup
-	for range min(len(all), runtime.GOMAXPROCS(0), 6) {
+	for range min(len(all), runtime.GOMAXPROCS(0), 12) {
 		workers.Go(func() {
 			for i := range jobs {
 				results[i] = scan(all[i].Session)

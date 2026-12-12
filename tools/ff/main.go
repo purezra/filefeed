@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -130,32 +129,43 @@ func openEngine() error {
 }
 
 type sessionRow struct {
-	Key       string   `json:"key"`
-	Agent     string   `json:"agent"`
-	ID        string   `json:"id"`
-	Title     string   `json:"title"`
-	Folder    string   `json:"folder"`
-	Path      string   `json:"path"`
-	Started   string   `json:"started"`
-	Updated   string   `json:"updated"`
-	RangeLast string   `json:"rangeLast,omitempty"`
-	Models    []string `json:"models"`
-	Size      int64    `json:"size"`
-	Messages  int      `json:"messages"`
-	Prompts   int      `json:"prompts,omitempty"`
-	Replies   int      `json:"replies,omitempty"`
-	Input     int      `json:"input"`
-	Output    int      `json:"output"`
-	Cache     int      `json:"cache"`
-	Readable  bool     `json:"readable"`
-	Channel   string   `json:"channel,omitempty"`
-	TopicID   string   `json:"topicId,omitempty"`
-	Topic     string   `json:"topic,omitempty"`
-	Project   string   `json:"project,omitempty"`
-	Scheduled bool     `json:"scheduled,omitempty"`
+	Key          string          `json:"key"`
+	Agent        string          `json:"agent"`
+	ID           string          `json:"id"`
+	Title        string          `json:"title"`
+	Folder       string          `json:"folder"`
+	Path         string          `json:"path"`
+	Started      string          `json:"started"`
+	Updated      string          `json:"updated"`
+	RangeLast    string          `json:"rangeLast,omitempty"`
+	Models       []string        `json:"models"`
+	ModelUsage   []modelUsageRow `json:"modelUsage,omitempty"`
+	Size         int64           `json:"size"`
+	Messages     int             `json:"messages"`
+	Prompts      int             `json:"prompts,omitempty"`
+	Replies      int             `json:"replies,omitempty"`
+	Input        int             `json:"input"`
+	Output       int             `json:"output"`
+	Cache        int             `json:"cache"`
+	CacheRead    int             `json:"cacheRead,omitempty"`
+	CacheWrite   int             `json:"cacheWrite,omitempty"`
+	CacheWrite1h int             `json:"cacheWrite1h,omitempty"`
+	CostUSD      float64         `json:"costUsd,omitempty"`
+	Priced       bool            `json:"priced,omitempty"`
+	Unpriced     int             `json:"unpriced,omitempty"`
+	Readable     bool            `json:"readable"`
+	Channel      string          `json:"channel,omitempty"`
+	TopicID      string          `json:"topicId,omitempty"`
+	Topic        string          `json:"topic,omitempty"`
+	Project      string          `json:"project,omitempty"`
+	Scheduled    bool            `json:"scheduled,omitempty"`
 }
 
 func row(s sessions.Managed, names map[string]string) sessionRow {
+	return rowWithPricing(s, names, loadPricingConfig())
+}
+
+func rowWithPricing(s sessions.Managed, names map[string]string, cfg PricingConfig) sessionRow {
 	models := make([]string, 0, len(s.Models))
 	for _, model := range s.Models {
 		models = append(models, model.Model)
@@ -167,11 +177,17 @@ func row(s sessions.Managed, names map[string]string) sessionRow {
 		return t.Local().Format(time.RFC3339)
 	}
 	prompts, replies := sessions.FileFeedTurns(s.Path)
+	usage, costUSD, unpriced := priceSessionModels(cfg, s.Models)
+	hasTokens := s.Input > 0 || s.Output > 0 || s.CacheRead > 0 || s.CacheWrite > 0
 	out := sessionRow{
 		Key: sessions.SessionRef(s.Session), Agent: rowAgent(s.Session), ID: s.ID, Title: s.Title, Folder: s.Cwd,
 		Prompts: prompts, Replies: replies,
-		Path: s.Path, Started: when(s.Start), Updated: when(s.Last), Models: models, Size: s.Size, Messages: s.Messages,
-		Input: s.Input, Output: s.Output, Cache: s.CacheRead + s.CacheWrite, Readable: s.Transcript,
+		Path: s.Path, Started: when(s.Start), Updated: when(s.Last), Models: models, ModelUsage: usage,
+		Size: s.Size, Messages: s.Messages,
+		Input: s.Input, Output: s.Output, Cache: s.CacheRead + s.CacheWrite,
+		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite, CacheWrite1h: s.CacheWrite1h,
+		CostUSD: costUSD, Priced: hasTokens && unpriced == 0 && len(usage) > 0, Unpriced: unpriced,
+		Readable: s.Transcript,
 	}
 	if out.Agent == "cindy" && s.Path != "" {
 		label, record := cindyOrigin(s.Session, names)
@@ -212,6 +228,9 @@ func desktop(args []string) error {
 	if len(args) == 0 {
 		return errors.New("缺少会话操作")
 	}
+	if args[0] == "serve" && len(args) == 1 {
+		return runServe()
+	}
 	if args[0] == "archive" && len(args) == 3 {
 		result, err := saveDay(args[1], args[2], "")
 		if err != nil {
@@ -222,109 +241,16 @@ func desktop(args []string) error {
 	if err := openEngine(); err != nil {
 		return err
 	}
+	defer closeCindyPool()
+	defer flushSessionMemo()
 	defer sessions.Saved()
 	defer sessions.OneListing()()
-	encode := json.NewEncoder(os.Stdout).Encode
-	switch {
-	case args[0] == "install-cli" && len(args) == 1:
-		path, err := installCLI()
-		if err != nil {
-			return err
-		}
-		return encode(path)
-	case args[0] == "clean-zip" && (len(args) == 6 || len(args) == 7):
-		layout := ""
-		if len(args) == 7 {
-			layout = args[6]
-		}
-		result, err := exportScope(args[1], args[2], args[3], args[4], args[5], layout)
-		if err != nil {
-			return err
-		}
-		return encode(result)
-	case args[0] == "quick-index" && len(args) == 1:
-		return encode(collectQuickIndex(localSessions("all"), ""))
-	case args[0] == "quick-index" && len(args) == 2 && args[1] == "project":
-		return encode(projectQuickIndex(localSessions("all")))
-	case args[0] == "list" && len(args) == 1:
-		all := localSessions("all")
-		rows := make([]sessionRow, 0, len(all))
-		names := loadTopicNames()
-		for _, s := range all {
-			rows = append(rows, row(s, names))
-		}
-		fillOpenCodeTurns(rows)
-		savePreviewSources(all)
-		return encode(rows)
-	case args[0] == "list-range" && len(args) == 4:
-		if !agentID.MatchString(args[1]) {
-			return errors.New("请选择一个 Agent")
-		}
-		dates, err := parseDateRange(args[2], args[3])
-		if err != nil {
-			return err
-		}
-		if !dates.active() {
-			return errors.New("请选择开始日期或结束日期")
-		}
-		return encode(listDateMatches(args[1], dates))
-	case args[0] == "heatmap" && len(args) == 3:
-		result, err := buildHeatmap(args[1], args[2])
-		if err != nil {
-			return err
-		}
-		return encode(result)
-	case args[0] == "calendar" && len(args) == 2:
-		result, err := listCalendar(args[1])
-		if err != nil {
-			return err
-		}
-		return encode(result)
-	case args[0] == "batch" && len(args) == 2:
-		result, err := exportBatch(args[1])
-		if err != nil {
-			return err
-		}
-		return encode(result)
-	case args[0] == "read" && len(args) == 6:
-		dates, err := parseDateRange(args[3], args[4])
-		if err != nil {
-			return err
-		}
-		before, err := strconv.Atoi(args[5])
-		if err != nil || before < 0 {
-			return errors.New("无效的预览位置")
-		}
-		if s, ok := previewSourceFor(args[1]); ok {
-			preview, err := readPreview(s, args[2] == "clean", dates, before)
-			if err == nil && len(preview.Parts) > 0 {
-				return encode(preview)
-			}
-		}
-		s, ok := findBatchSession(args[1])
-		if !ok {
-			return errors.New("找不到该会话，请刷新列表")
-		}
-		preview, err := readPreview(s, args[2] == "clean", dates, before)
-		if err != nil {
-			return err
-		}
-		return encode(preview)
-	case (args[0] == "export" || args[0] == "export-clean") && (len(args) == 3 || len(args) == 5):
-		s, ok := findBatchSession(args[1])
-		if !ok {
-			return errors.New("找不到该会话，请刷新列表")
-		}
-		var dates dateRange
-		if len(args) == 5 {
-			var err error
-			dates, err = parseDateRange(args[3], args[4])
-			if err != nil {
-				return err
-			}
-		}
-		return exportMarkdown(s, args[2], args[0] == "export-clean", dates)
-	default:
-		return errors.New("无效的会话操作")
+	val, err := dispatchDesktop(args, false)
+	if err != nil {
+		return err
 	}
+	if val == nil {
+		return nil
+	}
+	return json.NewEncoder(os.Stdout).Encode(val)
 }

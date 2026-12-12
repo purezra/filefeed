@@ -6,11 +6,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/sessions"
 )
+
+var previewMem struct {
+	mu      sync.RWMutex
+	sources map[string]previewSource
+}
 
 const previewSize = 100
 const previewPartSize = 8000
@@ -35,15 +41,21 @@ func previewSourcesPath() string {
 }
 
 func savePreviewSources(all []sessions.Managed) {
-	path := previewSourcesPath()
-	if path == "" {
-		return
-	}
 	sources := make(map[string]previewSource, len(all))
 	for _, row := range all {
 		if row.Transcript && row.Path != "" {
 			sources[sessions.SessionRef(row.Session)] = previewSource{row.Path, row.BranchOf, row.Start}
 		}
+	}
+	previewMem.mu.Lock()
+	previewMem.sources = sources
+	previewMem.mu.Unlock()
+	if serving {
+		return
+	}
+	path := previewSourcesPath()
+	if path == "" {
+		return
 	}
 	_ = writeAtomic(path, func(w io.Writer) error { return json.NewEncoder(w).Encode(sources) })
 }
@@ -53,6 +65,16 @@ func previewSourceFor(key string) (sessions.Session, bool) {
 	if !ok {
 		return sessions.Session{}, false
 	}
+	previewMem.mu.RLock()
+	if previewMem.sources != nil {
+		source, found := previewMem.sources[key]
+		previewMem.mu.RUnlock()
+		if found {
+			return sessions.Session{Agent: agent, ID: id, Path: source.Path, BranchOf: source.BranchOf, Start: source.Start}, true
+		}
+	} else {
+		previewMem.mu.RUnlock()
+	}
 	data, err := os.ReadFile(previewSourcesPath())
 	if err != nil {
 		return sessions.Session{}, false
@@ -61,6 +83,9 @@ func previewSourceFor(key string) (sessions.Session, bool) {
 	if json.Unmarshal(data, &sources) != nil {
 		return sessions.Session{}, false
 	}
+	previewMem.mu.Lock()
+	previewMem.sources = sources
+	previewMem.mu.Unlock()
 	source, ok := sources[key]
 	return sessions.Session{Agent: agent, ID: id, Path: source.Path, BranchOf: source.BranchOf, Start: source.Start}, ok
 }

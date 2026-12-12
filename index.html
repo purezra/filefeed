@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FileFeed</title>
+    <script>
+      try {
+        var t = localStorage.getItem("filefeed.theme");
+        if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body class="show-sessions">
@@ -230,8 +236,16 @@
           <button type="button" data-style="days" aria-pressed="false">每日</button>
           <button type="button" data-style="projects" aria-pressed="false">项目</button>
         </div>
+        <div class="seg" id="heatMetric" aria-label="统计维度">
+          <button type="button" data-metric="chars" class="on" aria-pressed="true">字数</button>
+          <button type="button" data-metric="cost" aria-pressed="false">费用</button>
+        </div>
+        <span class="grow"></span>
+        <button id="heatCurrencyBtn" class="btn tiny ghost" type="button" title="切换显示货币（CNY / USD）">¥ CNY</button>
+        <button id="heatPricingBtn" class="btn tiny ghost" type="button">模型价格</button>
       </form>
       <p id="heatStatus" class="small muted" role="status" title="有消息时间的会话按消息计入，其余按会话开始时间计入。"></p>
+      <section id="heatKpi" class="heat-kpi hide" aria-label="统计概览"></section>
       <div id="heatView"></div>
       <section id="heatDetail" class="heat-detail hide" aria-label="当天项目统计"></section>
       <div id="heatExportStatus" class="session-status heat-export-status hide">
@@ -241,9 +255,10 @@
     </main>
     <div id="heatTip" class="heat-tip hide" role="tooltip"></div>
     <div id="quickProjectMenu" class="quick-project-menu" popover>
-      <div class="quick-project-menu-title small muted">导出项目全部 Agent 对话为 ZIP</div>
+      <div id="quickProjectMenuTitle" class="quick-project-menu-title small muted">导出项目全部 Agent 对话为 ZIP</div>
       <button id="quickProjectExportAll" class="agent-menu-item" type="button">按 Agent 分文件夹</button>
       <button id="quickProjectExportFlat" class="agent-menu-item" type="button">平铺到项目目录</button>
+      <button id="quickProjectExportRange" class="agent-menu-item hide" type="button">仅导出当前时间段</button>
     </div>
 
     <main id="sessionPage" aria-label="Agent 会话">
@@ -319,6 +334,8 @@
             <button id="calendarSessions" aria-pressed="false">日历</button>
           </div>
           <span class="grow"></span>
+          <button id="sessionCurrencyBtn" class="btn ghost" type="button" title="切换显示货币（CNY / USD）">¥ CNY</button>
+          <button id="openPricingBtn" class="btn ghost" type="button" title="查看和配置模型单价、汇率及倍率">模型价格</button>
           <button id="openSessionArchive" class="btn ghost" title="将指定日期活跃的会话完整归档">归档工具</button>
           <button id="sessionRefresh" class="btn ghost">刷新</button>
         </div>
@@ -349,6 +366,7 @@
           <select id="sessionSort" class="input" aria-label="按时间排序">
             <option value="desc">最近活跃优先</option>
             <option value="asc">最早活跃优先</option>
+            <option value="cost-desc">费用最高优先</option>
           </select>
           <button id="toggleAllSessions" class="btn ghost" title="折叠或展开全部分组">全部折叠</button>
         </div>
@@ -403,9 +421,11 @@
                 <button id="exportSession" class="btn tiny">导出 Markdown</button>
               </div>
               <h2 id="sessionTitle" tabindex="-1"></h2>
+              <div id="sessionCostBar" class="session-cost-bar hide"></div>
               <details class="session-detail-meta">
                 <summary>会话信息</summary>
                 <dl id="sessionMeta"></dl>
+                <div id="sessionModelBreakdown" class="session-model-breakdown hide"></div>
               </details>
             </div>
             <div id="sessionReading" tabindex="0" aria-label="对话消息">
@@ -539,6 +559,50 @@ ff export --project "C:\projects\example" --days 3 --output "D:\project.zip"</pr
         <button type="submit" class="btn primary" id="btnAddPreset">保存当前条件</button>
       </form>
       <div id="presetFeedback" class="preset-feedback" role="status"></div>
+    </dialog>
+
+    <dialog id="pricingDialog" class="sheet session-dialog pricing-dialog" aria-labelledby="pricingDialogTitle">
+      <div class="preset-dialog-top">
+        <h2 id="pricingDialogTitle">模型价格与计费设置</h2>
+        <form method="dialog"><button class="btn ghost">关闭</button></form>
+      </div>
+      <div class="pricing-toolbar">
+        <div class="pricing-setting">
+          <span class="small muted">显示货币</span>
+          <div id="pricingCurrencySeg" class="seg">
+            <button type="button" data-currency="CNY" class="on" aria-pressed="true">¥ CNY</button>
+            <button type="button" data-currency="USD" aria-pressed="false">$ USD</button>
+          </div>
+        </div>
+        <div class="pricing-setting">
+          <label for="pricingMultiplier" class="small muted">全局倍率</label>
+          <input id="pricingMultiplier" class="input pricing-num" type="number" min="0.01" step="0.05" value="1" />
+          <div class="pricing-mult-chips">
+            <button type="button" class="btn tiny ghost" data-mult="0.5">0.5×</button>
+            <button type="button" class="btn tiny ghost" data-mult="0.8">0.8×</button>
+            <button type="button" class="btn tiny ghost" data-mult="1">1×</button>
+            <button type="button" class="btn tiny ghost" data-mult="1.5">1.5×</button>
+          </div>
+        </div>
+        <div class="pricing-setting">
+          <label for="pricingFxCustom" class="small muted">USD→CNY 汇率</label>
+          <input id="pricingFxCustom" class="input pricing-num" type="number" min="0" step="0.01" placeholder="自动 (7.20)" />
+        </div>
+        <span class="grow"></span>
+        <button id="pricingSyncBtn" type="button" class="btn primary">同步最新价格</button>
+      </div>
+      <p id="pricingMeta" class="small muted pricing-meta"></p>
+      <p id="pricingFeedback" class="small pricing-feedback" role="status"></p>
+      <div class="pricing-filter-row">
+        <div id="pricingTabs" class="seg">
+          <button type="button" data-tab="used" class="on" aria-pressed="true">本地模型</button>
+          <button type="button" data-tab="unpriced" aria-pressed="false">未定价</button>
+          <button type="button" data-tab="custom" aria-pressed="false">自定义</button>
+          <button type="button" data-tab="catalog" aria-pressed="false">models.dev 目录</button>
+        </div>
+        <input id="pricingSearch" class="input" type="search" placeholder="搜索模型名或供应商…" aria-label="搜索模型" />
+      </div>
+      <div id="pricingList" class="pricing-list"></div>
     </dialog>
 
     <div id="toast"></div>

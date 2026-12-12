@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -10,6 +11,16 @@ import (
 type openCodeTurnCount struct {
 	prompts int
 	replies int
+}
+
+var openCodeTurnCache struct {
+	mu    sync.Mutex
+	byDB  map[string]cachedOpenCodeTurns
+}
+
+type cachedOpenCodeTurns struct {
+	stamp  string
+	counts map[string]openCodeTurnCount
 }
 
 // fillOpenCodeTurns counts questions and answers for Rune sessions. Magpie's
@@ -44,6 +55,16 @@ func fillOpenCodeTurns(rows []sessionRow) {
 }
 
 func openCodeTurnCounts(path string) (map[string]openCodeTurnCount, error) {
+	stamp := fileStamp(path)
+	if stamp != "" {
+		openCodeTurnCache.mu.Lock()
+		if cached, ok := openCodeTurnCache.byDB[path]; ok && cached.stamp == stamp {
+			counts := cached.counts
+			openCodeTurnCache.mu.Unlock()
+			return counts, nil
+		}
+		openCodeTurnCache.mu.Unlock()
+	}
 	db, err := provider.OpenReadOnly(path)
 	if err != nil {
 		return nil, err
@@ -72,5 +93,16 @@ func openCodeTurnCounts(path string) (map[string]openCodeTurnCount, error) {
 		}
 		out[id] = openCodeTurnCount{prompts, replies}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if stamp != "" {
+		openCodeTurnCache.mu.Lock()
+		if openCodeTurnCache.byDB == nil {
+			openCodeTurnCache.byDB = map[string]cachedOpenCodeTurns{}
+		}
+		openCodeTurnCache.byDB[path] = cachedOpenCodeTurns{stamp: stamp, counts: out}
+		openCodeTurnCache.mu.Unlock()
+	}
+	return out, nil
 }

@@ -2,10 +2,42 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"testing"
 	"time"
 )
+
+func TestUnpackSessionCLIGzFastPath(t *testing.T) {
+	dir := t.TempDir()
+	raw := []byte("portable session cli payload")
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	meta := fmt.Sprintf("%x:%d\n", sum[:8], len(raw))
+
+	path, err := unpackSessionCLIGz(dir, buf.Bytes(), meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("unpacked = %q, err = %v", got, err)
+	}
+	// Second call hits stat-only fast path even without decompressing.
+	path2, err := unpackSessionCLIGz(dir, nil, meta)
+	if err != nil || path2 != path {
+		t.Fatalf("fast path returned %q, %v", path2, err)
+	}
+}
 
 func TestUnpackSessionCLI(t *testing.T) {
 	dir := t.TempDir()

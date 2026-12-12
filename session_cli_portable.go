@@ -4,5 +4,10 @@ package main
 
 import _ "embed"
 
-//go:embed assets/portable-ff.exe
 var bundledSessionCLI []byte
+
+//go:embed assets/portable-ff.exe.gz
+var bundledSessionCLIGz []byte
+
+//go:embed assets/portable-ff.meta
+var bundledSessionCLIMeta string

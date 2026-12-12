@@ -16,6 +16,11 @@ var lightWindowIcon []byte
 var darkWindowIcon []byte
 
 func main() {
+	// Pre-warm the companion ff.exe worker in parallel with WebView2 startup so
+	// session index, pricing catalog, and Magpie caches are hot before first IPC.
+	go warmSessionWorker()
+	defer stopSessionWorker()
+
 	mygo.Bind(Service{})
 	mygo.Theme.SetSource(loadThemeSource())
 
